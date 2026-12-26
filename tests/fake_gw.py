@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""A stand-in for `gw` with a pretend Greaseweazle, drive and floppy.
+
+Hardware commands are simulated. File work is passed to the real gw, so output
+and data are genuine. Configure it with environment variables:
+
+  REAL_GW       path to the real gw program
+  FAKE_DISK     SCP file holding the pretend floppy (one entry per logical track)
+  FAKE_STEP     2 when a 40-track disk sits in an 80-track drive
+  FAKE_RPM      drive speed, 300 or 360
+  FAKE_TRACKS   tracks the drive can reach, 40 or 80
+  FAKE_UNIT     which drive position answers (default A)
+  FAKE_SLOW     seconds to wait per track line
+"""
+import os, random, struct, subprocess, sys, tempfile, time
+
+E = os.environ
+REAL, DISK = E.get("REAL_GW", "gw"), E.get("FAKE_DISK", "")
+STEP, RPM = int(E.get("FAKE_STEP", "1")), float(E.get("FAKE_RPM", "300"))
+REACH, UNIT = int(E.get("FAKE_TRACKS", "80")), E.get("FAKE_UNIT", "A")
+SLOW = float(E.get("FAKE_SLOW", "0"))
+STATE = os.path.join(tempfile.gettempdir(), "fake_gw_head_%s" % E.get("FAKE_ID", "0"))
+
+
+def say(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def opt(args, name, default=None):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
+def physical(out, want):
+    """Rewrites the pretend floppy as this drive would see it."""
+    d = open(DISK, "rb").read()
+    hdr, body = bytearray(d[:688]), bytearray()
+    offs = struct.unpack("<168I", d[16:688])
+    struct.pack_into("<168I", hdr, 16, *([0] * 168))
+    hdr[10] = 0  # both heads present
+    revs, tick = d[5], 25e-6 * (d[11] + 1)
+    turn = 60000.0 / RPM
+    rnd = random.Random(1)
+    for j in range(168):
+        cyl, head = j // 2, j % 2
+        if cyl not in want:
+            continue
+        # Past its last track the head just stays where it is.
+        at = min(cyl, REACH + 2)
+        i = at // STEP * 2 + head
+        o = offs[i] if at % STEP == 0 and i < 168 else 0
+        table, data = b"", b""
+        for r in range(revs):
+            if o:
+                t, n, q = struct.unpack("<3I", d[o + 4 + 12 * r:o + 16 + 12 * r])
+                k = turn / (t * tick)
+                v = struct.unpack(">%dH" % n, d[o + q:o + q + 2 * n])
+                if abs(k - 1) > 0.02:
+                    v = [max(1, round(x * k)) if x else 0 for x in v]
+            else:
+                # An unrecorded track reads as noise.
+                k, t, v = 1, turn / tick, []
+                left = t
+                while left > 0:
+                    v.append(int(rnd.uniform(1.0, 9.0) * 40))
+                    left -= v[-1]
+            table += struct.pack("<3I", round(t * k), len(v), 4 + 12 * revs + len(data))
+            data += struct.pack(">%dH" % len(v), *v)
+        struct.pack_into("<I", hdr, 16 + 4 * j, len(hdr) + len(body))
+        body += b"TRK" + bytes([j]) + table + data
+    open(out, "wb").write(bytes(hdr + body))
+
+
+def wanted(spec):
+    """Physical cylinders named by a track list such as c=0-3,20:h=0-1:step=2."""
+    f = dict(p.split("=", 1) for p in (spec or "c=0-81").split(":") if "=" in p)
+    out = set()
+    for part in f.get("c", "0-81").split(","):
+        lo, _, hi = part.partition("-")
+        out.update(int(f.get("step", 1)) * c for c in range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def relay(cmd):
+    p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
+    for l in p.stderr:
+        if not l.startswith("Converting"):
+            say(l.rstrip("\n"))
+        if SLOW and l.startswith("T"):
+            time.sleep(SLOW)
+    return p.wait()
+
+
+def main():
+    a = sys.argv[1:]
+    cmd = a[0] if a else ""
+    if cmd not in ("info", "rpm", "seek", "pin", "read", "write", "erase", "bandwidth") or "--help" in a:
+        return subprocess.call([REAL] + a)
+    if cmd == "info":
+        say("Host Tools: 1.23\nDevice:\n  Port:     /dev/cu.usbmodem0001\n  Model:    Greaseweazle V4.1\n  MCU:      AT32F403A, 216MHz, 224kB SRAM\n  Firmware: 1.6\n  Serial:   GW0000\n  USB:      Full Speed (12 Mbit/s), 128kB Buffer")
+        return 0
+    if opt(a, "--drive", "A") != UNIT:
+        say("Command Failed: %s: %s" % (("Seek", "Track 0 not found") if cmd != "rpm" else ("GetFluxStatus", "No Index")))
+        return 0
+    if cmd == "rpm":
+        if not DISK:
+            say("Command Failed: GetFluxStatus: No Index")
+        for _ in range(int(opt(a, "--nr", "1")) if DISK else 0):
+            say("Rate: %.3f rpm ; Period: %.3f ms" % (RPM * 1.0004, 60000 / RPM))
+        return 0
+    if cmd == "seek":
+        want = int(a[-1])
+        try:
+            believed, real = map(int, open(STATE).read().split())
+        except (OSError, ValueError):
+            believed = real = 0
+        real = min(max(real + want - believed, 0), REACH + 3)
+        open(STATE, "w").write("%d %d" % (want, real))
+        return 0
+    if cmd == "pin":
+        real = int(open(STATE).read().split()[1])
+        say("Pin 26 is %s" % ("Low (0v)" if real == 0 else "High (5v)"))
+        return 0
+    if cmd in ("write", "erase"):
+        for c in range(80):
+            for h in range(2):
+                say("T%d.%d: %s Track" % (c, h, "Writing" if cmd == "write" else "Erasing"))
+                time.sleep(SLOW)
+        if cmd == "write":
+            say("All tracks verified")
+        return 0
+    with tempfile.TemporaryDirectory() as tmp:
+        p = os.path.join(tmp, "p.scp")
+        out, fmt, tr = a[-1], opt(a, "--format"), opt(a, "--tracks")
+        physical(p, wanted(tr))
+        say("Reading %s revs=%s" % (tr, opt(a, "--revs", "2")))
+        extra = (["--format", fmt] if fmt else []) + (["--tracks", tr] if tr else [])
+        if fmt and "--raw" in a:
+            rc = relay([REAL, "convert"] + extra + [p, os.path.join(tmp, "x.img")])
+            quiet = subprocess.run([REAL, "convert", "--tracks", tr, p, out], capture_output=True)
+            return rc or quiet.returncode
+        return relay([REAL, "convert"] + extra + [p, out])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(1)

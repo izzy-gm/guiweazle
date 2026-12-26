@@ -1,0 +1,206 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		6A57EA000000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000005 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		6A57EA000000000000000004 /* GUIWeazle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GUIWeazle.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6A57EA000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6A57EA000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6A57EA000000000000000008 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		6A57EA000000000000000009 /* build-rust.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-rust.sh"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		6A57EA000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				6A57EA00000000000000000A /* macos */,
+				6A57EA000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		6A57EA000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6A57EA000000000000000004 /* GUIWeazle.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		6A57EA00000000000000000A /* macos */ = {
+			isa = PBXGroup;
+			children = (
+				6A57EA000000000000000005 /* Assets.xcassets */,
+				6A57EA000000000000000007 /* Info.plist */,
+				6A57EA000000000000000008 /* Config.xcconfig */,
+				6A57EA000000000000000009 /* build-rust.sh */,
+			);
+			path = macos;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6A57EA00000000000000000B /* GUIWeazle */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6A57EA000000000000000011 /* Build configuration list for PBXNativeTarget "GUIWeazle" */;
+			buildPhases = (
+				6A57EA00000000000000000D /* Build Rust program */,
+				6A57EA00000000000000000E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GUIWeazle;
+			productName = GUIWeazle;
+			productReference = 6A57EA000000000000000004 /* GUIWeazle.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6A57EA000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 6A57EA000000000000000010 /* Build configuration list for PBXProject "GUIWeazle" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 6A57EA000000000000000002;
+			productRefGroup = 6A57EA000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6A57EA00000000000000000B /* GUIWeazle */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6A57EA00000000000000000E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6A57EA000000000000000006 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		6A57EA00000000000000000D /* Build Rust program */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust program";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/macos/build-rust.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		6A57EA000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6A57EA000000000000000008 /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		6A57EA000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 6A57EA000000000000000008 /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		6A57EA000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = NBXJRKQDKV;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = macos/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = GUIWeazle;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				PRODUCT_BUNDLE_IDENTIFIER = com.betagrafico.guiweazle;
+			};
+			name = Debug;
+		};
+		6A57EA000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = NBXJRKQDKV;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = macos/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = GUIWeazle;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				PRODUCT_BUNDLE_IDENTIFIER = com.betagrafico.guiweazle;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6A57EA000000000000000010 /* Build configuration list for PBXProject "GUIWeazle" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A57EA000000000000000012 /* Debug */,
+				6A57EA000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6A57EA000000000000000011 /* Build configuration list for PBXNativeTarget "GUIWeazle" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A57EA000000000000000014 /* Debug */,
+				6A57EA000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 6A57EA000000000000000001 /* Project object */;
+}

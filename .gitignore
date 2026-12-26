@@ -1,0 +1,7 @@
+/target
+.DS_Store
+xcuserdata/
+*.xcuserstate
+/macos/Local.xcconfig
+DerivedData/
+__pycache__/

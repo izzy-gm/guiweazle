@@ -1,0 +1,13 @@
+// Shared build settings. Nothing personal belongs in this file.
+PRODUCT_NAME = GUIWeazle
+PRODUCT_BUNDLE_IDENTIFIER = org.guiweazle.GUIWeazle
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+MACOSX_DEPLOYMENT_TARGET = 13.0
+
+// "-" means "sign to run on this Mac only". Put your own team in
+// Local.xcconfig, which git ignores. See Local.xcconfig.example.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+
+#include? "Local.xcconfig"

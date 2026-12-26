@@ -1,0 +1,237 @@
+//! Background work. One task runs at a time because the Greaseweazle can only do one thing at once.
+use crate::gw::{self, TrackLine};
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub enum Event {
+    /// A plain-language description of the current step.
+    Stage(String),
+    /// Clears the disk map; the numbers are the expected cylinders and heads.
+    Map(u32, u32),
+    Command(String),
+    Line(String),
+    Track(TrackLine),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for Stop {
+    fn from(s: String) -> Self {
+        Stop::Failed(s)
+    }
+}
+
+pub type Res<T> = Result<T, Stop>;
+
+#[derive(Clone)]
+pub struct Ctx {
+    pub gw: PathBuf,
+    pub device: String,
+    tx: Sender<Event>,
+    cancel: Arc<AtomicBool>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub struct Task<T> {
+    pub rx: Receiver<Event>,
+    pub started: Instant,
+    cancel: Arc<AtomicBool>,
+    result: Arc<Mutex<Option<Res<T>>>>,
+}
+
+impl<T: Send + 'static> Task<T> {
+    pub fn spawn(gw: PathBuf, device: String, wake: impl Fn() + Send + Sync + 'static, f: impl FnOnce(&Ctx) -> Res<T> + Send + 'static) -> Self {
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = Arc::new(Mutex::new(None));
+        let ctx = Ctx { gw, device, tx, cancel: cancel.clone(), wake: Arc::new(wake) };
+        let slot = result.clone();
+        std::thread::spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&ctx)))
+                .unwrap_or_else(|_| Err(Stop::Failed("Something went wrong inside GUIWeazle. The console has the last output.".into())));
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(r);
+            }
+            (ctx.wake)();
+        });
+        Task { rx, started: Instant::now(), cancel, result }
+    }
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    pub fn cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    pub fn finished(&self) -> Option<Res<T>> {
+        self.result.lock().ok()?.take()
+    }
+}
+
+pub fn shell_line(prog: &str, args: &[String]) -> String {
+    let quote = |s: &str| {
+        let safe = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c));
+        if safe {
+            s.to_string()
+        } else {
+            format!("'{}'", s.replace('\'', "'\\''"))
+        }
+    };
+    std::iter::once(prog).chain(args.iter().map(String::as_str)).map(quote).collect::<Vec<_>>().join(" ")
+}
+
+impl Ctx {
+    /// The same task, talking to a different copy of `gw`.
+    pub fn with_gw(&self, gw: &std::path::Path) -> Ctx {
+        Ctx { gw: gw.to_path_buf(), ..self.clone() }
+    }
+    fn send(&self, e: Event) {
+        let _ = self.tx.send(e);
+        (self.wake)();
+    }
+    pub fn stage(&self, s: impl Into<String>) {
+        self.send(Event::Stage(s.into()));
+    }
+    pub fn map(&self, cyls: u32, heads: u32) {
+        self.send(Event::Map(cyls, heads));
+    }
+    pub fn line(&self, s: impl Into<String>) {
+        self.send(Event::Line(s.into()));
+    }
+
+    /// Runs `gw` and returns everything it printed. Device errors become `Stop::Failed`.
+    pub fn gw(&self, args: &[String]) -> Res<String> {
+        let text = self.gw_raw(args)?;
+        match gw::failure(&text.0) {
+            Some(m) => Err(Stop::Failed(gw::explain(&m))),
+            None if !text.1 => Err(Stop::Failed("gw stopped unexpectedly. See the console for details.".into())),
+            None => Ok(text.0),
+        }
+    }
+
+    pub fn gw_raw(&self, args: &[String]) -> Res<(String, bool)> {
+        let mut args = args.to_vec();
+        // Every command that talks to hardware accepts --device; convert doesn't need it.
+        if !self.device.is_empty() && args.first().is_some_and(|a| a != "convert") && !args.iter().any(|a| a.starts_with("--device")) {
+            let at = if args[0] == "pin" { 2 } else { 1 };
+            args.insert(at.min(args.len()), format!("--device={}", self.device));
+        }
+        self.send(Event::Command(shell_line("gw", &args)));
+        let mut c = gw::quiet(Command::new(&self.gw));
+        c.args(&args);
+        self.run(c)
+    }
+
+    /// Runs any program with live output and cancellation.
+    pub fn run(&self, mut c: Command) -> Res<(String, bool)> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(Stop::Cancelled);
+        }
+        let mut child = c
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start {}: {e}", c.get_program().to_string_lossy()))?;
+        let (tx, rx) = channel::<String>();
+        let pipes: [Option<Box<dyn Read + Send>>; 2] =
+            [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+        for p in pipes.into_iter().flatten() {
+            let tx = tx.clone();
+            std::thread::spawn(move || lines(p, &tx));
+        }
+        drop(tx);
+        let mut text = String::new();
+        let mut asked: Option<Instant> = None;
+        let mut take = |l: String| {
+            if let Some(t) = gw::parse_track(&l) {
+                self.send(Event::Track(t));
+            }
+            text.push_str(&l);
+            text.push('\n');
+            self.send(Event::Line(l));
+        };
+        let status = loop {
+            while let Ok(l) = rx.recv_timeout(Duration::from_millis(50)) {
+                take(l);
+                if self.cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            if self.cancel.load(Ordering::Relaxed) {
+                match asked {
+                    // Ctrl-C lets gw stop the motor and release the drive.
+                    None => {
+                        interrupt(&mut child);
+                        asked = Some(Instant::now());
+                    }
+                    Some(t) if t.elapsed() > Duration::from_secs(6) => {
+                        let _ = child.kill();
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+                break s;
+            }
+        };
+        while let Ok(l) = rx.recv_timeout(Duration::from_millis(300)) {
+            take(l);
+        }
+        if asked.is_some() {
+            return Err(Stop::Cancelled);
+        }
+        Ok((text, status.success()))
+    }
+}
+
+#[cfg(unix)]
+fn interrupt(child: &mut std::process::Child) {
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: plain signal to a child we own and have not yet reaped.
+        unsafe { libc::kill(pid, libc::SIGINT) };
+    }
+}
+#[cfg(not(unix))]
+fn interrupt(child: &mut std::process::Child) {
+    let _ = child.kill();
+}
+
+fn lines(mut p: Box<dyn Read + Send>, tx: &Sender<String>) {
+    let (mut buf, mut line) = ([0u8; 4096], Vec::new());
+    while let Ok(n) = p.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if b == b'\n' || b == b'\r' {
+                if !(b == b'\r' && line.is_empty()) {
+                    let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+                }
+                line.clear();
+            } else {
+                line.push(b);
+            }
+        }
+    }
+    if !line.is_empty() {
+        let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn quoting() {
+        let a = ["read".to_string(), "--tracks=c=0-39:h=0-1:step=2".into(), "My Disk 1's.scp".into()];
+        assert_eq!(super::shell_line("gw", &a), "gw read --tracks=c=0-39:h=0-1:step=2 'My Disk 1'\\''s.scp'");
+    }
+}
