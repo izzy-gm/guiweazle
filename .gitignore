@@ -2,6 +2,6 @@
 .DS_Store
 xcuserdata/
 *.xcuserstate
-/macos/Local.xcconfig
+/dist
 DerivedData/
 __pycache__/

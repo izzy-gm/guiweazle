@@ -6,9 +6,38 @@
 	objectVersion = 56;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		6A57EA000000000000000030 /* Installer */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = 6A57EA000000000000000031 /* Build configuration list for PBXAggregateTarget "Installer" */;
+			buildPhases = (
+				6A57EA000000000000000032 /* Make disk image */,
+			);
+			dependencies = (
+				6A57EA000000000000000033 /* PBXTargetDependency */,
+			);
+			name = Installer;
+			productName = Installer;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		6A57EA000000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000005 /* Assets.xcassets */; };
+		6A57EA000000000000000021 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000020 /* Credits.rtf */; };
+		6A57EA000000000000000023 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000022 /* LICENSE */; };
+		6A57EA000000000000000025 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000024 /* NOTICE */; };
+		6A57EA000000000000000027 /* THIRD_PARTY_LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000026 /* THIRD_PARTY_LICENSES.txt */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6A57EA000000000000000034 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6A57EA000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6A57EA00000000000000000B;
+			remoteInfo = GUIWeazle;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		6A57EA000000000000000004 /* GUIWeazle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GUIWeazle.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -16,6 +45,11 @@
 		6A57EA000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		6A57EA000000000000000008 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		6A57EA000000000000000009 /* build-rust.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-rust.sh"; sourceTree = "<group>"; };
+		6A57EA000000000000000020 /* Credits.rtf */ = {isa = PBXFileReference; lastKnownFileType = text.rtf; name = Credits.rtf; path = Credits.rtf; sourceTree = "<group>"; };
+		6A57EA000000000000000022 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = LICENSE; sourceTree = SOURCE_ROOT; };
+		6A57EA000000000000000024 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = NOTICE; path = NOTICE; sourceTree = SOURCE_ROOT; };
+		6A57EA000000000000000026 /* THIRD_PARTY_LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = THIRD_PARTY_LICENSES.txt; path = THIRD_PARTY_LICENSES.txt; sourceTree = SOURCE_ROOT; };
+		6A57EA000000000000000028 /* make-installer.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "make-installer.sh"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -42,6 +76,11 @@
 				6A57EA000000000000000007 /* Info.plist */,
 				6A57EA000000000000000008 /* Config.xcconfig */,
 				6A57EA000000000000000009 /* build-rust.sh */,
+				6A57EA000000000000000020 /* Credits.rtf */,
+				6A57EA000000000000000022 /* LICENSE */,
+				6A57EA000000000000000024 /* NOTICE */,
+				6A57EA000000000000000026 /* THIRD_PARTY_LICENSES.txt */,
+				6A57EA000000000000000028 /* make-installer.sh */,
 			);
 			path = macos;
 			sourceTree = "<group>";
@@ -88,6 +127,7 @@
 			projectRoot = "";
 			targets = (
 				6A57EA00000000000000000B /* GUIWeazle */,
+				6A57EA000000000000000030 /* Installer */,
 			);
 		};
 /* End PBXProject section */
@@ -98,6 +138,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				6A57EA000000000000000006 /* Assets.xcassets in Resources */,
+				6A57EA000000000000000021 /* Credits.rtf in Resources */,
+				6A57EA000000000000000023 /* LICENSE in Resources */,
+				6A57EA000000000000000025 /* NOTICE in Resources */,
+				6A57EA000000000000000027 /* THIRD_PARTY_LICENSES.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -121,7 +165,31 @@
 			shellScript = "/bin/sh \"$SRCROOT/macos/build-rust.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		6A57EA000000000000000032 /* Make disk image */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Make disk image";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/macos/make-installer.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
 /* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6A57EA000000000000000033 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6A57EA00000000000000000B /* GUIWeazle */;
+			targetProxy = 6A57EA000000000000000034 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		6A57EA000000000000000012 /* Debug */ = {
@@ -179,6 +247,20 @@
 			};
 			name = Release;
 		};
+		6A57EA000000000000000035 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		6A57EA000000000000000036 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -196,6 +278,15 @@
 			buildConfigurations = (
 				6A57EA000000000000000014 /* Debug */,
 				6A57EA000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		6A57EA000000000000000031 /* Build configuration list for PBXAggregateTarget "Installer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A57EA000000000000000035 /* Debug */,
+				6A57EA000000000000000036 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

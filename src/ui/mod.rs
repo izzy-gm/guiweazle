@@ -68,6 +68,7 @@ pub struct App {
     map: DiskMap,
     outcome: Outcome,
     dialog: Option<Dialog>,
+    about: bool,
     std: standard::State,
     adv: advanced::State,
 }
@@ -82,6 +83,7 @@ fn device_info(c: &Ctx) -> Res<Info> {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::install(&cc.egui_ctx);
         let s = Settings::load();
         let mut app = App {
@@ -95,6 +97,7 @@ impl App {
             map: DiskMap::default(),
             outcome: Outcome::None,
             dialog: None,
+            about: false,
             std: standard::State::new(&s),
             adv: advanced::State::default(),
             s,
@@ -293,6 +296,11 @@ impl App {
         ui.separator();
         ui.label(strong("Device port"));
         ui.add(egui::TextEdit::singleline(&mut self.s.device).hint_text("Automatic").desired_width(280.0)).on_hover_text("Only needed with more than one Greaseweazle connected");
+        ui.separator();
+        if ui.button("About GUIWeazle").clicked() {
+            self.about = true;
+            ui.close();
+        }
     }
 
     fn setup_screen(&mut self, ui: &mut Ui) {
@@ -347,6 +355,33 @@ impl App {
                 widgets::dim(ui, format!("Installing downloads version {} from the official Greaseweazle project into GUIWeazle's own folder. Nothing else on your computer changes.", install::VERSION));
             }));
         });
+    }
+
+    fn about(&mut self, ctx: &egui::Context) {
+        if !self.about {
+            return;
+        }
+        let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(24));
+        let r = egui::Modal::new(egui::Id::unique("about")).frame(frame).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Image::new(egui::include_image!("../../assets/icon-256.png")).fit_to_exact_size(egui::vec2(96.0, 96.0)));
+                ui.label(strong("GUIWeazle").size(22.0));
+                widgets::dim(ui, format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.add_space(6.0);
+                ui.label("Made by Beta Design");
+                ui.hyperlink_to("www.betagrafico.com", "https://www.betagrafico.com");
+                ui.add_space(6.0);
+                widgets::dim(ui, "Uses the Greaseweazle tools by Keir Fraser. GUIWeazle is an independent project.");
+                widgets::dim(ui, "© 2026 Beta Design. Apache License 2.0.");
+                ui.add_space(8.0);
+                ui.button("Close").clicked()
+            })
+            .inner
+        });
+        if r.inner || r.should_close() {
+            self.about = false;
+        }
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -408,6 +443,7 @@ impl eframe::App for App {
         }
         let ctx = ui.ctx().clone();
         self.dialogs(&ctx);
+        self.about(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -1,0 +1,41 @@
+# Changelog
+
+Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-26
+
+First version.
+
+### Added
+
+**Standard mode**
+
+- One-button backup that finds the drive, recognises the disk format, copies the disk and checks every sector
+- A choice of flux (`.scp`), a disk image, or both
+- Writing an image back to a floppy, with a confirmation before anything is erased
+- Automatic naming for the next disk in a set, so "Disk 1 of 4" becomes "Disk 2 of 4"
+- A warning before an existing backup is replaced
+- The option to save flux when the format can't be recognised
+
+**Detection**
+
+- Drive position and speed, and whether a 300 rpm 5.25" drive has 40 or 80 tracks
+- Disk format, from a few sample tracks, with a confidence level and a list of formats that share the same layout
+- Double stepping for 40-track disks in 80-track drives
+
+**Advanced mode**
+
+- Every command and option in `gw` 1.23, with a preview of the exact command
+- The `align` command, enabled when the installed `gw` includes it
+- A box for typing any `gw` command
+- Console, hex viewer and pulse-timing graph
+
+**Everywhere**
+
+- Live track map of both sides of the disk
+- Installation of a private copy of the Greaseweazle tools when `gw` isn't found
+- Plain-language explanations of common `gw` errors
+- Light, dark and automatic appearance
+- About window, with credits for Beta Design and the Greaseweazle project
+- Xcode project, and an Installer scheme that makes a disk image
+- Apache License 2.0, with attribution and third-party license files

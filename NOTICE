@@ -1,0 +1,20 @@
+GUIWeazle
+Copyright 2026 Beta Design
+https://www.betagrafico.com
+
+This product includes software developed by Beta Design.
+
+Third-party material in this repository:
+
+- Disk format definitions in src/formats/table.rs were generated from the
+  Greaseweazle host tools by Keir Fraser, which are in the public domain.
+  https://github.com/keirf/greaseweazle
+
+- Inter font. Copyright 2020 The Inter Project Authors.
+  SIL Open Font License 1.1, see assets/fonts/Inter-OFL.txt.
+
+- JetBrains Mono font. Copyright 2020 The JetBrains Mono Project Authors.
+  SIL Open Font License 1.1, see assets/fonts/JetBrainsMono-OFL.txt.
+
+The Rust libraries built into the app are listed, with their licenses, in
+THIRD_PARTY_LICENSES.txt.

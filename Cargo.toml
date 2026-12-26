@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
 description = "A friendly graphical front end for the Greaseweazle floppy tools (gw)"
+license = "Apache-2.0"
+authors = ["Beta Design"]
+homepage = "https://www.betagrafico.com"
 publish = false
 
 [lib]
@@ -17,6 +20,8 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
