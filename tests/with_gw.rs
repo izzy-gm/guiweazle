@@ -451,6 +451,104 @@ fn reads_beside_the_track_and_survives_a_loose_cable() {
     std::env::remove_var("FAKE_DAMAGE");
 }
 
+impl Damaged {
+    /// Reads the pretend disk with this damage into a flux file, and returns its good sectors.
+    fn copy(&self, name: &str, damage: &str, phase: &str) -> (PathBuf, u32) {
+        std::env::set_var("FAKE_DISK", self.path("disk.scp"));
+        std::env::set_var("FAKE_DAMAGE", damage);
+        std::env::set_var("FAKE_PHASE", phase);
+        let out = self.path(name);
+        let drive = Drive { media: Media::Five, tracks: 80, known: true, ..Default::default() };
+        let l = plan::Layout::new(find("ibm.360").unwrap(), &drive);
+        let text = output(&fake(), &plan::read_flux(Some(&l), &drive, 3, true, &out.to_string_lossy()));
+        std::env::remove_var("FAKE_DAMAGE");
+        std::env::remove_var("FAKE_PHASE");
+        (out, text.lines().find_map(guiweazle::gw::parse_found).unwrap().0)
+    }
+    fn combine(&self, files: &[&Path], name: &str, format: Option<&str>) -> Res<guiweazle::combine::Combined> {
+        let j = guiweazle::combine::CombineJob {
+            files: files.iter().map(|f| f.to_path_buf()).collect(),
+            format: format.map(|f| find(f).unwrap()),
+            save: guiweazle::settings::Save::Both,
+            folder: self.path("combined"),
+            name: name.into(),
+            overwrite: false,
+        };
+        run(&self.gw, move |c| guiweazle::combine::combine(c, &j))
+    }
+}
+
+#[test]
+fn combines_copies_of_a_disk() {
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw.clone(), 0);
+    // Both have gaps on tracks 7 and 20, in different places. The second and third disks
+    // were written by other drives, one of them exactly one sector out of line.
+    let (a, good_a) = d.copy("a.scp", "7.1@3=1;20.0@1=1;20.0@6=1;30.1@2=1", "0");
+    let (b, good_b) = d.copy("b.scp", "7.1@6=1;20.0@4=1;12.0=1;13.0=1", "0.111");
+    let (c, _) = d.copy("c.scp", "7.1=1;20.0=1;12.0@2=1;40.0=1;1.1=1;2.1=1", "0.4");
+    assert!(good_a < 720 && good_b < good_a);
+
+    // The better one leads, whatever the order.
+    let r = d.combine(&[&b, &a], "Two", None).unwrap();
+    eprintln!("{r:?}");
+    assert_eq!((r.found, r.format.id, r.filled, r.different), ((720, 720), "ibm.360", 720 - good_a, 0));
+    assert_eq!(r.copies[0].0, "a.scp");
+    assert!(std::fs::read(&r.files[1].0).unwrap() == d.data);
+    assert!(d.decoded(&r.files[0].0) == d.data);
+
+    let r = d.combine(&[&a, &c, &b], "Three", Some("ibm.360")).unwrap();
+    assert_eq!(r.found, (720, 720));
+    assert!(d.decoded(&r.files[0].0) == d.data);
+
+    // What no copy has stays missing, and is named.
+    let (e, _) = d.copy("e.scp", "7.1@3=1;12.0=1", "0.2");
+    let r = d.combine(&[&a, &e], "Gap", None).unwrap();
+    assert_eq!(r.gaps.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [(7, 1)]);
+    assert_eq!(r.found.0, 720 - r.gaps[0].2);
+
+    // Existing files and the copies themselves are safe.
+    let before = std::fs::read(d.path("combined/Two.img")).unwrap();
+    assert!(matches!(d.combine(&[&a, &b], "Two", None), Err(Stop::Failed(m)) if m.contains("already exists")));
+    assert!(std::fs::read(d.path("combined/Two.img")).unwrap() == before);
+    std::fs::copy(&a, d.path("combined/a.scp")).unwrap();
+    let inside = d.path("combined/a.scp");
+    assert!(matches!(d.combine(&[&inside, &b], "a", None), Err(Stop::Failed(m)) if m.contains("replace one of the copies")));
+    assert!(matches!(d.combine(&[&a, &a], "x", None), Err(Stop::Failed(m)) if m.contains("twice")));
+    assert!(matches!(d.combine(&[&a, &d.path("in.img")], "x", None), Err(Stop::Failed(m)) if m.contains("isn't an SCP")));
+}
+
+#[test]
+fn combining_spots_differences() {
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw.clone(), 0);
+    let (a, good_a) = d.copy("a.scp", "7.1@3=1", "0");
+    // The same disk after someone saved a score: one sector on track 5 side 0.
+    let mut used = d.data.clone();
+    used[span(5, 0)][512 * 4 + 9] ^= 0xff;
+    std::fs::write(d.path("in.img"), &used).unwrap();
+    let f = find("ibm.360").unwrap();
+    let make = |d: &Damaged| {
+        output(&d.gw, &plan::convert(&plan::Layout::new(f, &Drive::default()), true, &d.path("in.img").to_string_lossy(), &format!("{}::revs=3", d.path("disk.scp").to_string_lossy())));
+    };
+    make(&d);
+    let (b, _) = d.copy("b.scp", "12.0=1", "0.3");
+    let r = d.combine(&[&a, &b], "Used", None).unwrap();
+    assert_eq!((r.found, r.different, r.from_others), ((720, 720), 1, 0));
+    assert_eq!(r.different_tracks, [(5, 0)]);
+    assert_eq!(r.filled, 720 - good_a);
+    assert!(std::fs::read(&r.files[1].0).unwrap() == d.data);
+
+    // Another disk altogether.
+    let o = Damaged::new(gw, 999);
+    let (x, _) = o.copy("x.scp", "", "0");
+    let Err(Stop::Failed(m)) = d.combine(&[&a, &x], "Wrong", None) else { panic!("different disks were combined") };
+    assert!(m.contains("aren't the same disk"), "{m}");
+    assert!(!d.path("combined/Wrong.scp").exists());
+}
+
 #[test]
 fn cancel_stops_quickly() {
     if cfg!(windows) || !Path::new("/bin/sleep").exists() {

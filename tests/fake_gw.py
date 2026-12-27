@@ -13,6 +13,7 @@ and data are genuine. Configure it with environment variables:
   FAKE_SLOW     seconds to wait per track line
   FAKE_DAMAGE   weak spots, such as "5.0@3=0.8;7.1=1": track 5 side 0 loses its fourth
                 ninth in 80% of turns, and track 7 side 1 never reads anywhere
+  FAKE_PHASE    how far into a turn the index is, 0 to 1. Disks written by different drives vary
   FAKE_BESIDE   1 when double-stepped tracks read without damage half a track over
   FAKE_FAIL     file; while it exists, every read fails
 """
@@ -21,6 +22,7 @@ import os, random, re, struct, subprocess, sys, tempfile, time
 E = os.environ
 REAL, DISK = E.get("REAL_GW", "gw"), E.get("FAKE_DISK", "")
 STEP, RPM = int(E.get("FAKE_STEP", "1")), float(E.get("FAKE_RPM", "300"))
+PHASE = float(E.get("FAKE_PHASE", "0"))
 REACH, UNIT = int(E.get("FAKE_TRACKS", "80")), E.get("FAKE_UNIT", "A")
 SLOW = float(E.get("FAKE_SLOW", "0"))
 WEAK = [(tuple(map(int, k.partition("@")[0].split("."))), int(k.partition("@")[2] or -1), float(v)) for k, _, v in (x.partition("=") for x in E.get("FAKE_DAMAGE", "").split(";") if x)]
@@ -81,8 +83,12 @@ def physical(out, want, shift=0):
                 v = struct.unpack(">%dH" % n, d[o + q:o + q + 2 * n])
                 if abs(k - 1) > 0.02:
                     v = [max(1, round(x * k)) if x else 0 for x in v]
+                # Damage belongs to a spot on the track, so it comes before turning the disk.
                 for w in weak:
                     v = damage(list(v), w)
+                if PHASE:
+                    at = int(len(v) * PHASE)
+                    v = list(v[at:]) + list(v[:at])
             else:
                 # An unrecorded track reads as noise.
                 k, t, v = 1, turn / tick, []

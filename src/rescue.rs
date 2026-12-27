@@ -3,7 +3,7 @@
 //! used, and the finished file is decoded again before anyone calls it good.
 use crate::gw::{self, Grid, State, TrackLine};
 use crate::plan::{self, Layout};
-use crate::scp::raw::{Raw, Rev};
+use crate::scp::raw::{join, Raw, Rev};
 use crate::settings::Drive;
 use crate::task::{Ctx, Res, Stop};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +39,9 @@ impl Limit {
         TRIES_EMPTY.saturating_mul((self.longest.as_secs() / 300).clamp(1, 1 << 20) as u32)
     }
 }
+/// Ways to join turns of one track, tried until one keeps every sector: with complete reads
+/// rather than the fewest turns, and by how much of a turn to move the index in between.
+const WAYS: [(bool, f64); 5] = [(false, 0.0), (false, 0.02), (true, 0.0), (true, 0.02), (true, 0.05)];
 /// Cylinders per command, so that stopping doesn't take long.
 const CHUNK: usize = 8;
 
@@ -98,7 +101,7 @@ impl Rescue {
         self.passes.iter().filter_map(|p| p.good.get(&t)).flat_map(|v| set(v)).collect()
     }
     fn tracks(&self) -> Vec<Track> {
-        self.passes[0].good.keys().copied().collect()
+        self.passes.iter().flat_map(|p| p.good.keys().copied()).collect::<BTreeSet<_>>().into_iter().collect()
     }
     fn bad_tracks(&self) -> Vec<Track> {
         self.tracks().into_iter().filter(|&t| self.known(t).len() < self.total(t)).collect()
@@ -215,8 +218,8 @@ impl Rescue {
         Ok(gw::parse_grid(&text, cyls))
     }
 
-    /// Builds the finished flux. Tracks in `whole` keep complete reads rather than single turns.
-    fn merge(&self, ctx: &Ctx, tmp: &Path, whole: &BTreeSet<Track>) -> Res<Raw> {
+    /// Builds the finished flux. `ways` has the way to join each track, when not the first.
+    fn merge(&self, ctx: &Ctx, tmp: &Path, ways: &BTreeMap<Track, usize>, turns: &mut BTreeMap<Track, Vec<(Rev, Sectors)>>) -> Res<(Raw, BTreeSet<Track>)> {
         let mut out = self.passes[0].flux.clone();
         let base = out.revs();
         let mut joined: BTreeMap<Track, Vec<Rev>> = BTreeMap::new();
@@ -229,18 +232,23 @@ impl Rescue {
             if picks.is_empty() || picks == [0] {
                 continue;
             }
-            let one = picks.len() == 1 && self.passes[picks[0]].flux.track(t).len() <= base;
-            if one || whole.contains(&t) {
-                joined.insert(t, picks.iter().flat_map(|&p| self.passes[p].flux.track(t).to_vec()).collect());
+            if picks.len() == 1 && self.passes[picks[0]].flux.track(t).len() <= base {
+                out.set_track(t, self.passes[picks[0]].flux.track(t).to_vec());
+                continue;
+            }
+            if WAYS[ways.get(&t).copied().unwrap_or(0)].0 {
+                let reads: Vec<Vec<Rev>> = picks.iter().map(|&p| self.passes[p].flux.track(t).to_vec()).collect();
+                joined.insert(t, join(&reads, WAYS[ways[&t]].1));
             } else {
-                for &p in &picks {
-                    look.entry(p).or_default().push(t);
+                if !turns.contains_key(&t) {
+                    for &p in &picks {
+                        look.entry(p).or_default().push(t);
+                    }
                 }
                 plans.insert(t, picks);
             }
         }
         // What each turn holds by itself, so the file doesn't grow more than it must.
-        let mut turns: BTreeMap<Track, Vec<(Rev, Sectors)>> = BTreeMap::new();
         for (p, ts) in look {
             let flux = &self.passes[p].flux;
             for r in 0..flux.revs() {
@@ -261,46 +269,88 @@ impl Rescue {
         }
         for (t, picks) in plans {
             let known = self.known(t);
-            let turns = turns.remove(&t).unwrap_or_default();
+            let turns = turns.get(&t).map(Vec::as_slice).unwrap_or_default();
             let sets: Vec<Sectors> = turns.iter().map(|x| x.1.clone()).collect();
             let single = cover(&sets, &known);
             let mut left: Sectors = known.iter().filter(|s| !single.iter().any(|&i| sets[i].contains(s))).copied().collect();
-            let mut v: Vec<Rev> = single.iter().map(|&i| turns[i].0.clone()).collect();
+            let mut v: Vec<Vec<Rev>> = single.iter().map(|&i| vec![turns[i].0.clone()]).collect();
             // Sectors written across the index only survive in neighbouring turns.
             for p in picks {
                 let has = self.passes[p].good.get(&t).map(|v| set(v)).unwrap_or_default();
                 if left.iter().any(|s| has.contains(s)) {
                     left.retain(|s| !has.contains(s));
-                    v.extend(self.passes[p].flux.track(t).iter().cloned());
+                    v.push(self.passes[p].flux.track(t).to_vec());
                 }
             }
-            joined.insert(t, v);
+            joined.insert(t, join(&v, WAYS[ways.get(&t).copied().unwrap_or(0)].1));
         }
+        let done = joined.keys().copied().collect();
         for (t, v) in joined {
             out.set_track(t, v);
         }
         // Every track in the file must have the same number of turns.
         out.level(base);
-        Ok(out)
+        Ok((out, done))
     }
 
     /// Joins what was read, writes the flux and image files, and returns what they really hold.
-    fn finish(&mut self, ctx: &Ctx, tmp: &Path, flux: &Path, image: &Path) -> Res<Grid> {
-        let mut whole = BTreeSet::new();
-        let cyls = all_cyls(&self.layout);
+    pub(crate) fn finish(&mut self, ctx: &Ctx, tmp: &Path, flux: &Path, image: &Path) -> Res<Grid> {
+        let mut ways: BTreeMap<Track, usize> = BTreeMap::new();
+        let mut turns = BTreeMap::new();
+        let mut kept: BTreeMap<Track, Vec<usize>> = BTreeMap::new();
+        let has = |g: &Grid, t: &Track| g.get(t).map(|v| set(v)).unwrap_or_default();
         loop {
-            let m = self.merge(ctx, tmp, &whole)?;
+            let (m, joined) = self.merge(ctx, tmp, &ways, &mut turns)?;
             m.save(flux)?;
             self.finished = Some(Arc::new(m));
-            let text = ctx.gw(&plan::convert(&self.layout, true, &flux.to_string_lossy(), &image.to_string_lossy()))?;
-            let held = gw::parse_grid(&text, &cyls);
-            let lost: Vec<Track> = self.tracks().into_iter().filter(|t| !self.known(*t).is_subset(&held.get(t).map(|v| set(v)).unwrap_or_default())).collect();
-            let more: Vec<Track> = lost.into_iter().filter(|t| !whole.contains(t) && self.passes.iter().skip(1).any(|p| p.good.contains_key(t))).collect();
-            if more.is_empty() {
-                return Ok(held);
+            // Tracks that were joined are checked first, and joined another way if that lost something.
+            let todo: Vec<Track> = joined.into_iter().filter(|t| kept.get(t).is_none_or(|k| k.len() <= WAYS.len())).collect();
+            let mut again = false;
+            if !todo.is_empty() {
+                let cyls: Vec<u32> = todo.iter().map(|t| t.0).collect::<BTreeSet<_>>().into_iter().collect();
+                let held = self.contents(ctx, tmp, flux, &cyls, &[0, 1])?;
+                for t in todo {
+                    let k = kept.entry(t).or_default();
+                    k.push(has(&held, &t).len());
+                    if k.len() > WAYS.len() || self.known(t).is_subset(&has(&held, &t)) {
+                        k.resize(WAYS.len() + 1, 0); // settled
+                    } else if k.len() < WAYS.len() {
+                        ways.insert(t, k.len());
+                        again = true;
+                    } else {
+                        // None was perfect, so go back to the best.
+                        let best = (0..k.len()).rev().max_by_key(|&i| k[i]).unwrap_or(0);
+                        again |= ways.insert(t, best) != Some(best);
+                        k.resize(WAYS.len() + 1, 0);
+                    }
+                }
             }
-            whole.extend(more);
+            if !again {
+                let text = ctx.gw(&plan::convert(&self.layout, true, &flux.to_string_lossy(), &image.to_string_lossy()))?;
+                return Ok(gw::parse_grid(&text, &all_cyls(&self.layout)));
+            }
         }
+    }
+
+    /// Different floppies with the same contents, the most complete first.
+    pub(crate) fn of_copies(layout: Layout, copies: Vec<(Raw, Grid)>) -> Self {
+        let revs = copies.iter().map(|c| c.0.revs()).max().unwrap_or(1) as u32;
+        let passes = copies.into_iter().map(|(flux, good)| Arc::new(Pass { flux, good })).collect();
+        let mut r = Rescue { layout, drive: Drive::default(), revs, passes, finished: None, first_missing: 0 };
+        r.first_missing = r.missing();
+        r
+    }
+
+    pub(crate) fn result(&self, held: &Grid) -> Finished {
+        let total: usize = self.tracks().iter().map(|&t| self.total(t)).sum();
+        let gaps: Vec<(u32, u32, u32)> = self
+            .tracks()
+            .into_iter()
+            .map(|t| (t.0, t.1, (self.total(t) - held.get(&t).map_or(0, |v| set(v).len()).min(self.total(t))) as u32))
+            .filter(|g| g.2 > 0)
+            .collect();
+        let lost: u32 = gaps.iter().map(|g| g.2).sum();
+        Finished { total: total as u32, gaps, recovered: self.first_missing.saturating_sub(lost), note: None }
     }
 
     /// Recovers what it can and leaves the finished files in `flux` and `image`.
@@ -329,15 +379,7 @@ impl Rescue {
                 self.first_missing = self.first_missing.max(self.missing());
                 continue;
             }
-            let total: usize = self.tracks().iter().map(|&t| self.total(t)).sum();
-            let gaps: Vec<(u32, u32, u32)> = self
-                .tracks()
-                .into_iter()
-                .map(|t| (t.0, t.1, (self.total(t) - held.get(&t).map_or(0, |v| set(v).len()).min(self.total(t))) as u32))
-                .filter(|g| g.2 > 0)
-                .collect();
-            let lost: u32 = gaps.iter().map(|g| g.2).sum();
-            return Ok(Finished { total: total as u32, gaps, recovered: self.first_missing.saturating_sub(lost), note });
+            return Ok(Finished { note, ..self.result(&held) });
         }
         unreachable!("the second pass always returns")
     }

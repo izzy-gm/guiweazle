@@ -223,6 +223,7 @@ impl App {
             Outcome::Error(e) => (p.bad, e.lines().next().unwrap_or("").to_string()),
             Outcome::Ok(m) => (p.good, m.clone()),
             Outcome::Backup(b) => (p.good, format!("Saved {} file(s)", b.files.len())),
+            Outcome::Combined(c) => (p.good, format!("Saved {} file(s)", c.files.len())),
             Outcome::Written(_) => (p.good, "Disk written".into()),
             Outcome::None => (p.dim, " ".into()),
         };

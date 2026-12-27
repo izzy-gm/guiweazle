@@ -2,6 +2,17 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-26
+
+### Added
+
+- **Combine copies** in Standard mode. If you have the same disk more than once and each one is damaged, choose a flux file from each and GUIWeazle joins the good parts into one flux file and image. No Greaseweazle is needed
+- The copies are compared first. Different disks are refused, and small differences, such as saved scores, are listed
+
+### Changed
+
+- Joined tracks are checked as they are made. If a sector is lost because the reads don't line up, the track is joined another way
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

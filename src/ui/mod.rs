@@ -3,6 +3,7 @@ mod standard;
 pub mod theme;
 mod widgets;
 
+use crate::combine::Combined;
 use crate::detect::FormatReport;
 use crate::flow::{self, Backup, Written};
 use crate::gw::{self, Info, Tool};
@@ -23,6 +24,7 @@ pub enum Done {
     Format(Drive, FormatReport),
     Backup(Backup),
     Written(Written),
+    Combined(Box<Combined>),
     Command(String),
 }
 
@@ -31,6 +33,7 @@ pub enum Outcome {
     None,
     Backup(Backup),
     Written(Written),
+    Combined(Box<Combined>),
     Ok(String),
     Error(String),
 }
@@ -38,6 +41,7 @@ pub enum Outcome {
 pub enum Confirmed {
     Write,
     Backup,
+    Combine,
     Command(Vec<String>),
 }
 
@@ -193,6 +197,7 @@ impl App {
                 self.set_drive(w.drive.clone());
                 self.outcome = Outcome::Written(w);
             }
+            Ok(Done::Combined(c)) => self.outcome = Outcome::Combined(c),
             Ok(Done::Command(m)) => self.outcome = Outcome::Ok(m),
             Err(Stop::Cancelled) => {
                 self.outcome = Outcome::Ok("Stopped.".into());
@@ -429,6 +434,7 @@ impl App {
             match self.dialog.take().map(|d| d.then) {
                 Some(Confirmed::Write) => self.start_write(ctx),
                 Some(Confirmed::Backup) => self.start_backup(ctx, true),
+                Some(Confirmed::Combine) => self.start_combine(ctx, true),
                 Some(Confirmed::Command(a)) => self.run_command(ctx, a),
                 None => {}
             }

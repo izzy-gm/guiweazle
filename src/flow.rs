@@ -148,7 +148,7 @@ fn complete(ctx: &Ctx, mut u: Unfinished, tmp: &Scratch, patience: Duration, ove
 }
 
 /// Moves finished files into place. Until all of them are copied, older ones stay as they were.
-fn publish(files: &[(PathBuf, PathBuf)], overwrite: bool) -> Result<Vec<(PathBuf, u64)>, String> {
+pub(crate) fn publish(files: &[(PathBuf, PathBuf)], overwrite: bool) -> Result<Vec<(PathBuf, u64)>, String> {
     let part = |to: &Path| to.with_file_name(format!(".{}.part", to.file_name().unwrap_or_default().to_string_lossy()));
     let clean = |e: String| {
         for (_, to) in files {

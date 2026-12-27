@@ -2,6 +2,7 @@
 use super::theme::{semi, Palette};
 use super::widgets::{card, dim, disk_side, format_picker, legend, primary, segments, size, strong};
 use super::{App, Confirmed, Dialog, Done, Outcome, ToolState};
+use crate::combine::{self, CombineJob, Combined};
 use crate::detect::{Confidence, FormatReport};
 use crate::flow::{self, BackupJob, Unfinished};
 use crate::formats::{self, Media};
@@ -12,8 +13,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Backup,
+    Write,
+    Combine,
+}
+
 pub struct State {
-    writing: bool,
+    job: Job,
     pub format: String,
     pub report: Option<FormatReport>,
     unknown_ok: bool,
@@ -21,6 +29,10 @@ pub struct State {
     folder: PathBuf,
     input: Option<PathBuf>,
     input_format: String,
+    copies: Vec<PathBuf>,
+    copies_format: String,
+    copies_name: String,
+    copies_folder: Option<PathBuf>,
     /// A damaged disk that can still get another round.
     pub(super) unfinished: Option<Arc<Unfinished>>,
     /// The recovery time the current job was started with.
@@ -31,7 +43,7 @@ impl State {
     pub fn new(s: &Settings) -> Self {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map_or_else(std::env::temp_dir, PathBuf::from);
         State {
-            writing: false,
+            job: Job::Backup,
             format: String::new(),
             report: None,
             unknown_ok: false,
@@ -39,6 +51,10 @@ impl State {
             folder: s.folder.clone().unwrap_or_else(|| home.join("Documents").join("Floppy Backups")),
             input: None,
             input_format: String::new(),
+            copies: vec![],
+            copies_format: String::new(),
+            copies_name: String::new(),
+            copies_folder: None,
             unfinished: None,
             minutes: 0,
         }
@@ -66,13 +82,20 @@ impl App {
                 ui.set_width(ui.available_width() - 4.0);
                 let busy = self.busy();
                 ui.add_enabled_ui(!busy, |ui| {
-                    segments(ui, &mut self.std.writing, &[(false, "Back up a disk"), (true, "Write a disk")]);
-                    self.drive_card(ui);
-                    if self.std.writing {
-                        self.write_cards(ui);
-                    } else {
-                        self.format_card(ui);
-                        self.save_card(ui);
+                    if segments(ui, &mut self.std.job, &[(Job::Backup, "Back up a disk"), (Job::Write, "Write a disk"), (Job::Combine, "Combine copies")]) {
+                        self.outcome = Outcome::None;
+                    }
+                    match self.std.job {
+                        Job::Backup => {
+                            self.drive_card(ui);
+                            self.format_card(ui);
+                            self.save_card(ui);
+                        }
+                        Job::Write => {
+                            self.drive_card(ui);
+                            self.write_cards(ui);
+                        }
+                        Job::Combine => self.combine_cards(ui),
                     }
                 });
             });
@@ -185,34 +208,9 @@ impl App {
         let ctx = ui.ctx().clone();
         card(ui, |ui| {
             ui.label(strong("3. Name it and save").size(16.0));
-            egui::Grid::new("save").num_columns(2).spacing(vec2(12.0, 7.0)).show(ui, |ui| {
-                ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut self.std.name).hint_text("What's written on the label, e.g. Disk 1 of 4").desired_width(ui.available_width()));
-                ui.end_row();
-                ui.label("Folder");
-                ui.horizontal(|ui| {
-                    if ui.button("Choose…").clicked() {
-                        let mut d = rfd::FileDialog::new().set_title("Where should backups go?");
-                        if self.std.folder.is_dir() {
-                            d = d.set_directory(&self.std.folder);
-                        }
-                        if let Some(f) = d.pick_folder() {
-                            self.s.folder = Some(f.clone());
-                            self.std.folder = f;
-                        }
-                    }
-                    ui.add(egui::Label::new(self.std.folder.display().to_string()).truncate());
-                });
-                ui.end_row();
-                ui.label("Save");
-                segments(ui, &mut self.s.save, &[(Save::Both, "Both (best)"), (Save::Flux, "Flux only"), (Save::Image, "Image only")]);
-                ui.end_row();
-            });
-            dim(ui, match self.s.save {
-                Save::Both => "Flux keeps an exact copy of the disk's signal. The image is the everyday file for emulators.",
-                Save::Flux => "An exact copy of the disk's signal (.scp). You can make an image from it later.",
-                Save::Image => "Just the files and sectors, for emulators. Copy protection and damaged areas aren't kept.",
-            });
+            if save_fields(ui, &mut self.std.name, &mut self.std.folder, &mut self.s.save) {
+                self.s.folder = Some(self.std.folder.clone());
+            }
             ui.horizontal(|ui| {
                 let m = &mut self.s.recovery_minutes;
                 ui.label("If some sectors can't be read, keep trying for up to");
@@ -291,6 +289,104 @@ impl App {
         let m = self.s.recovery_minutes;
         let patience = self.patience(if m == 0 { 5 } else { m });
         self.start(ctx, "Recovering the disk", move |c| Ok(Done::Backup(flow::resume(c, &u, patience)?)));
+    }
+
+    fn combine_cards(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let known = self.known_formats();
+        card(ui, |ui| {
+            ui.label(strong("1. Which copies do you have?").size(16.0));
+            ui.label("If you have the same disk more than once, each copy may be damaged in a different place. Choose a flux file (.scp) from each one, and GUIWeazle fills the gaps.");
+            if ui.button("Add flux files…").clicked() {
+                let mut d = rfd::FileDialog::new().set_title("Choose flux files of the same disk").add_filter("Flux files", &["scp"]);
+                if let Some(f) = self.std.copies.last().and_then(|f| f.parent()).or(Some(self.std.folder.as_path())).filter(|f| f.is_dir()) {
+                    d = d.set_directory(f);
+                }
+                self.add_copies(d.pick_files().unwrap_or_default());
+            }
+            let mut drop = None;
+            for (i, f) in self.std.copies.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui.small_button("×").on_hover_text("Take this file off the list").clicked() {
+                        drop = Some(i);
+                    }
+                    ui.add(egui::Label::new(f.file_name().unwrap_or_default().to_string_lossy()).truncate()).on_hover_text(f.display().to_string());
+                });
+            }
+            if let Some(i) = drop {
+                self.std.copies.remove(i);
+            }
+        });
+        card(ui, |ui| {
+            ui.label(strong("2. What kind of disk is it?").size(16.0));
+            format_picker(ui, "copies-format", &mut self.std.copies_format, Media::Any, "Detect automatically", &known);
+        });
+        card(ui, |ui| {
+            ui.label(strong("3. Name it and save").size(16.0));
+            let mut folder = self.copies_folder();
+            if save_fields(ui, &mut self.std.copies_name, &mut folder, &mut self.s.save) {
+                self.std.copies_folder = Some(folder);
+            }
+            ui.horizontal(|ui| {
+                let (enough, named) = (self.std.copies.len() > 1, !flow::clean_name(&self.std.copies_name).is_empty());
+                if primary(ui, "Combine the copies", 17.0, enough && named).clicked() {
+                    self.ask_combine(&ctx);
+                }
+                if !enough {
+                    dim(ui, "Choose at least two files. They are never changed.");
+                } else if !named {
+                    dim(ui, "Give it a name to start.");
+                }
+            });
+        });
+    }
+
+    fn add_copies(&mut self, files: Vec<PathBuf>) {
+        for f in files {
+            if !self.std.copies.contains(&f) {
+                self.std.copies.push(f);
+            }
+        }
+        if let Some(f) = self.std.copies.first().filter(|_| self.std.copies_name.is_empty()) {
+            self.std.copies_name = combine::suggest_name(f);
+        }
+    }
+
+    /// Next to the first copy, unless another folder was chosen.
+    fn copies_folder(&self) -> PathBuf {
+        let first = self.std.copies.first().and_then(|f| f.parent()).map(PathBuf::from);
+        self.std.copies_folder.clone().or(first).unwrap_or_else(|| self.std.folder.clone())
+    }
+
+    fn ask_combine(&mut self, ctx: &egui::Context) {
+        let name = flow::clean_name(&self.std.copies_name);
+        let clash = flow::output_files(&self.copies_folder(), &name, self.s.save, formats::find(&self.std.copies_format)).into_iter().find(|f| f.exists());
+        match clash {
+            // The engine refuses to replace a source, so there is nothing to ask.
+            Some(f) if !self.std.copies.contains(&f) => {
+                self.dialog = Some(Dialog {
+                    title: "Replace the existing file?".into(),
+                    body: format!("\"{}\" is already in that folder. To keep it, cancel and change the name.", f.file_name().unwrap_or_default().to_string_lossy()),
+                    tick: None,
+                    ticked: false,
+                    ok: "Replace it".into(),
+                    then: Confirmed::Combine,
+                });
+            }
+            _ => self.start_combine(ctx, false),
+        }
+    }
+
+    pub(super) fn start_combine(&mut self, ctx: &egui::Context, overwrite: bool) {
+        let job = CombineJob {
+            files: self.std.copies.clone(),
+            format: formats::find(&self.std.copies_format),
+            save: self.s.save,
+            folder: self.copies_folder(),
+            name: flow::clean_name(&self.std.copies_name),
+            overwrite,
+        };
+        self.start(ctx, "Combining the copies", move |c| Ok(Done::Combined(Box::new(combine::combine(c, &job)?))));
     }
 
     fn write_cards(&mut self, ui: &mut Ui) {
@@ -393,11 +489,11 @@ impl App {
             });
             return;
         }
-        let (mut next, mut reveal, mut flux_only, mut again) = (false, None, false, false);
+        let (mut next, mut reveal, mut flux_only, mut again, mut fresh) = (false, None, false, false, false);
         let more = self.std.unfinished.as_ref().map(|u| format!("Recover more of \"{}\"", u.name));
         egui::ScrollArea::vertical().id_salt("result").show(ui, |ui| match &self.outcome {
             Outcome::None => {
-                dim(ui, "Each ring is one track. They fill in as the disk is read.");
+                dim(ui, if self.std.job == Job::Combine { "Each ring is one track. They fill in as the copies are checked." } else { "Each ring is one track. They fill in as the disk is read." });
             }
             Outcome::Backup(b) => {
                 let (c, title, text) = match b.found {
@@ -443,6 +539,16 @@ impl App {
                 ui.label(strong("Disk written").size(17.0).color(if w.verified { p.good } else { p.done }));
                 ui.label(if w.verified { "Every track was read back and matches the file." } else { "gw couldn't check this kind of file after writing. Back the disk up again to be sure it reads." });
             }
+            Outcome::Combined(c) => {
+                combined_result(ui, p, c);
+                ui.horizontal_wrapped(|ui| {
+                    fresh = primary(ui, "Combine others", 14.0, true).clicked();
+                    if ui.button("Show files").clicked() {
+                        reveal = c.files.first().map(|f| f.0.clone());
+                    }
+                });
+                combined_details(ui, p, c);
+            }
             Outcome::Ok(m) => {
                 ui.label(m);
             }
@@ -454,7 +560,7 @@ impl App {
                 }
             }
         });
-        if let Some(t) = more.filter(|_| !matches!(self.outcome, Outcome::Backup(_))) {
+        if let Some(t) = more.filter(|_| self.std.job == Job::Backup && !matches!(self.outcome, Outcome::Backup(_))) {
             again = ui.button(t).clicked();
         }
         if next {
@@ -465,6 +571,13 @@ impl App {
             }
             self.outcome = Outcome::None;
             self.std.unfinished = None;
+            self.map.reset(self.s.drive.tracks, 2);
+        }
+        if fresh {
+            self.std.copies.clear();
+            self.std.copies_name.clear();
+            self.std.copies_format.clear();
+            self.outcome = Outcome::None;
             self.map.reset(self.s.drive.tracks, 2);
         }
         if let Some(f) = reveal {
@@ -481,6 +594,90 @@ impl App {
                 self.ask_backup(&ctx);
             }
         }
+    }
+}
+
+/// Name, folder and what to save. Returns true when the folder changed.
+fn save_fields(ui: &mut Ui, name: &mut String, folder: &mut PathBuf, save: &mut Save) -> bool {
+    let mut moved = false;
+    egui::Grid::new("save").num_columns(2).spacing(vec2(12.0, 7.0)).show(ui, |ui| {
+        ui.label("Name");
+        ui.add(egui::TextEdit::singleline(name).hint_text("What's written on the label, e.g. Disk 1 of 4").desired_width(ui.available_width()));
+        ui.end_row();
+        ui.label("Folder");
+        ui.horizontal(|ui| {
+            if ui.button("Choose…").clicked() {
+                let mut d = rfd::FileDialog::new().set_title("Where should backups go?");
+                if folder.is_dir() {
+                    d = d.set_directory(&*folder);
+                }
+                if let Some(f) = d.pick_folder() {
+                    *folder = f;
+                    moved = true;
+                }
+            }
+            ui.add(egui::Label::new(folder.display().to_string()).truncate());
+        });
+        ui.end_row();
+        ui.label("Save");
+        segments(ui, save, &[(Save::Both, "Both (best)"), (Save::Flux, "Flux only"), (Save::Image, "Image only")]);
+        ui.end_row();
+    });
+    dim(ui, match save {
+        Save::Both => "Flux keeps an exact copy of the disk's signal. The image is the everyday file for emulators.",
+        Save::Flux => "An exact copy of the disk's signal (.scp). You can make an image from it later.",
+        Save::Image => "Just the files and sectors, for emulators. Copy protection and damaged areas aren't kept.",
+    });
+    moved
+}
+
+/// "track 7 side 1 (2), track 8 side 0 (1) and 3 more"
+fn listed(items: Vec<String>) -> String {
+    let rest = items.len().saturating_sub(8);
+    let first = items.into_iter().take(8).collect::<Vec<_>>().join(", ");
+    if rest > 0 { format!("{first} and {rest} more") } else { first }
+}
+
+fn sectors(n: u32) -> String {
+    if n == 1 { "1 sector".into() } else { format!("{n} sectors") }
+}
+
+fn others(c: &Combined) -> &'static str {
+    if c.copies.len() == 2 { "the other copy" } else { "the other copies" }
+}
+
+fn combined_result(ui: &mut Ui, p: &Palette, c: &Combined) {
+    let (good, total) = c.found;
+    let (color, title) = if good == total { (p.good, "Complete copy") } else { (p.partial, "Combined, with gaps") };
+    ui.label(strong(title).size(17.0).color(color));
+    ui.label(match (good == total, c.filled) {
+        (true, 0) => format!("\"{}\" already had all {total} sectors, so nothing had to be added.", c.copies[0].0),
+        (true, n) => format!("{} came from {}. The files have all {total} sectors.", sectors(n), others(c)),
+        (false, 0) => format!("The copies are missing the same sectors, so nothing could be added. The files have {good} of {total} sectors."),
+        (false, n) => format!("{} came from {}. The files have {good} of {total} sectors.", sectors(n), others(c)),
+    });
+    if !c.gaps.is_empty() {
+        ui.label(format!("Missing in every copy: {}.", listed(c.gaps.iter().map(|(c, h, n)| format!("track {c} side {h} ({n})")).collect())));
+    }
+}
+
+fn combined_details(ui: &mut Ui, p: &Palette, c: &Combined) {
+    if c.different > 0 {
+        let at = if c.different_tracks.is_empty() { String::new() } else { format!(" ({})", listed(c.different_tracks.iter().map(|(c, h)| format!("track {c} side {h}")).collect())) };
+        let kept = match c.from_others {
+            0 => format!("The version in \"{}\" was kept.", c.copies[0].0),
+            n => format!("{n} came from {}, and the rest from \"{}\".", others(c), c.copies[0].0),
+        };
+        let verb = if c.different == 1 { "reads well but isn't" } else { "read well but aren't" };
+        ui.label(RichText::new(format!("{} {verb} the same in every copy{at}. {kept} This can happen when one of the disks was saved to, for example with high scores.", sectors(c.different))).color(p.partial));
+    }
+    dim(ui, format!("Format: {}", c.format.label));
+    for (n, g) in &c.copies {
+        dim(ui, format!("{n}: {g} good"));
+    }
+    ui.label("Made:");
+    for (f, n) in &c.files {
+        dim(ui, format!("{} ({})", f.file_name().unwrap_or_default().to_string_lossy(), size(*n)));
     }
 }
 

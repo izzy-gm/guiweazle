@@ -46,6 +46,30 @@ impl Raw {
         Ok(Raw { head, tracks })
     }
 
+    /// Cued at the index, normal timing, nothing empty and nothing in an old layout.
+    pub fn is_plain(&self) -> bool {
+        let full = |v: &Vec<Rev>| !v.is_empty() && v.iter().all(|r| r.ticks > 0 && !r.data.is_empty());
+        self.head[8] & 1 == 1 && self.head[9] == 0 && self.head[11] == 0 && self.head[10] == self.side_byte() && self.tracks.values().all(full) && !self.tracks.is_empty()
+    }
+    pub fn cylinders(&self) -> u32 {
+        self.tracks.keys().map(|t| t.0 + 1).max().unwrap_or(0)
+    }
+    pub fn only(&self, cyls: &[u32]) -> Raw {
+        Raw { head: self.head, tracks: self.tracks.iter().filter(|(t, _)| cyls.contains(&t.0)).map(|(t, v)| (*t, v.clone())).collect() }
+    }
+    /// Turns a double-stepped recording into one entry per track.
+    pub fn every_other(&self) -> Raw {
+        Raw { head: self.head, tracks: self.tracks.iter().filter(|(t, _)| t.0 % 2 == 0).map(|(t, v)| ((t.0 / 2, t.1), v.clone())).collect() }
+    }
+    fn side_byte(&self) -> u8 {
+        let side = |h| self.tracks.keys().any(|t| t.1 == h);
+        match (side(0), side(1)) {
+            (true, false) => 1,
+            (false, true) => 2,
+            _ => 0,
+        }
+    }
+
     pub fn revs(&self) -> usize {
         self.head[5].into()
     }
@@ -78,15 +102,10 @@ impl Raw {
     pub fn bytes(&self, now: u64) -> Vec<u8> {
         let mut out = vec![0; TABLE];
         out[..16].copy_from_slice(&self.head);
-        let side = |h| self.tracks.keys().any(|t| t.1 == h);
         out[6] = 0;
         out[7] = self.tracks.keys().map(|t| t.0 * 2 + t.1).max().unwrap_or(0) as u8;
         out[8] |= 1 << 5; // has a footer
-        out[10] = match (side(0), side(1)) {
-            (true, false) => 1,
-            (false, true) => 2,
-            _ => 0,
-        };
+        out[10] = self.side_byte();
         for (&(c, h), revs) in &self.tracks {
             let i = (c * 2 + h) as usize;
             let at = out.len() as u32;
@@ -127,9 +146,73 @@ impl Raw {
     }
 }
 
+/// Joins reads one after another. Every read after the first gets its index mark moved by
+/// `shift` of a turn. gw takes sectors that start at the same place in different turns for
+/// one, which goes wrong with floppies whose sectors don't line up. All flux is kept.
+pub fn join(reads: &[Vec<Rev>], shift: f64) -> Vec<Rev> {
+    let mut ticks: Vec<i64> = vec![];
+    let mut seams = 0;
+    let move_by = reads.iter().flatten().next().map_or(0, |r| (f64::from(r.ticks) * shift) as i64);
+    for (i, r) in reads.iter().enumerate() {
+        ticks.extend(r.iter().map(|r| i64::from(r.ticks)));
+        if let Some(t) = ticks.last_mut().filter(|_| i + 1 < reads.len()) {
+            *t += move_by;
+            seams += 1;
+        }
+    }
+    let whole = || reads.iter().flatten().cloned().collect();
+    match ticks.last_mut() {
+        Some(t) if move_by > 0 && *t > move_by * (seams + 1) => *t -= move_by * seams,
+        _ => return whole(),
+    }
+    let mut out: Vec<Rev> = vec![];
+    let (mut data, mut at, mut long) = (vec![], 0i64, 0i64);
+    let mut held: Vec<u8> = vec![];
+    for r in reads.iter().flatten() {
+        for w in r.data.as_chunks::<2>().0 {
+            held.extend(w);
+            let v = i64::from(u16::from_be_bytes(*w));
+            if v == 0 {
+                long += 65536;
+                continue;
+            }
+            let v = v + std::mem::take(&mut long);
+            // As in gw, the interval that crosses the index opens the next turn.
+            while out.len() + 1 < ticks.len() && at + v > ticks[out.len()] {
+                at -= ticks[out.len()];
+                out.push(Rev { ticks: ticks[out.len()] as u32, data: std::mem::take(&mut data) });
+            }
+            at += v;
+            data.append(&mut held);
+        }
+    }
+    data.append(&mut held);
+    if out.len() + 1 != ticks.len() {
+        return whole();
+    }
+    out.push(Rev { ticks: ticks[out.len()] as u32, data });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joining_keeps_all_flux() {
+        let turn = |n: u16| Rev { ticks: 1000 * u32::from(n), data: (0..1000).flat_map(|_| n.to_be_bytes()).collect() };
+        let reads = [vec![turn(80), turn(80)], vec![turn(81), turn(81)], vec![turn(79)]];
+        let all = |v: &[Rev]| v.iter().flat_map(|r| r.data.clone()).collect::<Vec<u8>>();
+        let plain = join(&reads, 0.0);
+        assert_eq!(plain, reads.concat());
+        let j = join(&reads, 0.02);
+        assert_eq!(all(&j), all(&plain));
+        assert_eq!(j.iter().map(|r| r.ticks).collect::<Vec<_>>(), [80000, 81600, 81000, 82600, 79000 - 3200]);
+        for r in &j[..4] {
+            let t: i64 = r.data.as_chunks::<2>().0.iter().map(|w| i64::from(u16::from_be_bytes(*w))).sum();
+            assert!((t - i64::from(r.ticks)).abs() < 200, "{t} in {}", r.ticks);
+        }
+    }
 
     #[test]
     fn round_trip() {

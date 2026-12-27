@@ -1,3 +1,4 @@
+pub mod combine;
 pub mod detect;
 pub mod flow;
 pub mod formats;

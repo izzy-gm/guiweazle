@@ -95,6 +95,23 @@ Set it to 0 to skip recovery. You can still start it from the result with **Try 
 
 After **Saved, with gaps**, try cleaning the disk or the drive heads, put the same disk back in, and click **Try to recover more**. New reads are added to what was already recovered. This is possible until you start another backup, click **Next disk**, or quit.
 
+### Combine copies
+
+If you have the same disk more than once, each one may be damaged in a different place. **Combine copies** joins the good parts into one flux file and image. It works with flux files you already have, so no Greaseweazle is needed.
+
+1. Click **Add flux files…** and choose an `.scp` file from each disk.
+2. Leave the format on **Detect automatically**, or pick it yourself.
+3. Check the name and folder, then click **Combine the copies**.
+
+The most complete copy is the starting point, and the others fill its gaps. Only real reads are used, and your files are never changed.
+
+GUIWeazle compares everything the copies have in common before it joins them:
+
+- **Different disks are refused.** If more than 5% of the data doesn't match, nothing is saved.
+- **Small differences are listed.** They can happen when one of the disks was saved to. The most complete copy's version is kept where possible, and the result says so if not. Check these before you rely on the result, because the data around them may belong together.
+
+Disk images can't be combined, because they don't record which sectors were read properly.
+
 ### Write a disk
 
 Switch to **Write a disk**, choose an image file, and check the format. GUIWeazle asks you to confirm before it replaces what's on the floppy, and `gw` checks each track after writing when the file type allows it.
@@ -170,7 +187,7 @@ If a disk is being read or written when you install an update, the app waits for
 | **No drive answered** | Check the ribbon cable and drive power. Under **Set the drive myself**, try another position |
 | **This disk looks blank or unformatted** | Check that the disk is the right way up, then try cleaning the drive heads |
 | **The format wasn't recognised** | Click **Save flux anyway**, or choose the format yourself |
-| **Saved, with gaps** | Clean the disk or the drive heads, then click **Try to recover more** |
+| **Saved, with gaps** | Clean the disk or the drive heads, then click **Try to recover more**. If you have another copy of the disk, back it up too and use **Combine copies** |
 | **This looks like a different disk** | Put the damaged disk back in. Nothing was changed |
 | **Not connected, with more than one Greaseweazle** | Enter the port under **Settings > Device port** |
 
@@ -245,6 +262,7 @@ The app isn't sandboxed, because it has to start `gw` and reach the USB port. It
 | `src/plan.rs` | Builds `gw` commands and describes every Advanced option |
 | `src/flow.rs` | The Standard mode backup and write jobs |
 | `src/rescue.rs` | Recovers damaged disks and joins the good reads |
+| `src/combine.rs` | Compares and joins copies of the same disk |
 | `src/detect.rs` | Drive and format detection |
 | `src/scp.rs`, `src/scp_raw.rs` | Read flux files, decode sectors, and write joined flux |
 | `src/formats/` | Format names, layouts and detection signatures |
