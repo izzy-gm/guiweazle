@@ -42,7 +42,7 @@
 	<!-- The public half of the signing key. The private half stays in the login keychain of
 	     the Mac that makes releases. Set it with macos/setup-updates.sh. -->
 	<key>SUPublicEDKey</key>
-	<string></string>
+	<string>sl/2Kc0p2056L8B5XEyEelln3I4BY6MZHtBVuVmdlF0=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>
