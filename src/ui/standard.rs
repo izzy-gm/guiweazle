@@ -538,11 +538,12 @@ impl App {
                     ui.label(format!("Tracks 1 to {} are missing, because this drive's lower head can't get that far out.", b.unreachable));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if self.std.report.as_ref().is_some_and(|r| r.under.is_some() && r.id == self.std.format) && !self.std.under {
+                    // Goes by the finished backup, since the side can be switched afterwards.
+                    if self.std.report.as_ref().is_some_and(|r| r.under.is_some() && r.id == self.std.format) && b.unreachable == 0 {
                         other = if b.unfinished.is_none() { primary(ui, "Back up side B", 14.0, true).clicked() } else { ui.button("Back up side B").clicked() };
                     }
                     again = b.unfinished.is_some() && primary(ui, "Try to recover more", 14.0, true).clicked();
-                    let done = b.unfinished.is_none() && (self.std.under || self.std.report.as_ref().is_none_or(|r| r.under.is_none()));
+                    let done = b.unfinished.is_none() && (b.unreachable > 0 || self.std.report.as_ref().is_none_or(|r| r.under.is_none()));
                     next = if done { primary(ui, "Next disk", 14.0, true).clicked() } else { ui.button("Next disk").clicked() };
                     if ui.button("Show files").clicked() {
                         reveal = b.files.first().map(|f| f.0.clone());
