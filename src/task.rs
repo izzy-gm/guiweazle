@@ -13,6 +13,8 @@ pub enum Event {
     Stage(String),
     /// Clears the disk map; the numbers are the expected cylinders and heads.
     Map(u32, u32),
+    /// The same for a disk on the underside, with its first track within reach.
+    MapUnder(u32, u32),
     Command(String),
     Line(String),
     Track(TrackLine),
@@ -126,6 +128,9 @@ impl Ctx {
     }
     pub fn map(&self, cyls: u32, heads: u32) {
         self.send(Event::Map(cyls, heads));
+    }
+    pub fn map_under(&self, cyls: u32, first: u32) {
+        self.send(Event::MapUnder(cyls, first));
     }
     pub fn line(&self, s: impl Into<String>) {
         self.send(Event::Line(s.into()));

@@ -162,6 +162,10 @@ impl App {
             match e {
                 Event::Stage(s) => self.stage = s,
                 Event::Map(c, h) => self.map.reset(c, h),
+                Event::MapUnder(c, first) => {
+                    self.map.reset(c, 1);
+                    self.map.under = Some(first);
+                }
                 Event::Command(c) => self.console.push(format!("$ {c}")),
                 Event::Line(l) => self.console.push(l),
                 Event::Track(t) => self.map.set(t),
@@ -308,7 +312,7 @@ impl App {
         }
         ui.separator();
         ui.label(strong("Device port"));
-        ui.add(egui::TextEdit::singleline(&mut self.s.device).hint_text("Automatic").desired_width(280.0)).on_hover_text("Only needed with more than one Greaseweazle connected");
+        widgets::text_field(ui, &mut self.s.device, 1, |e| e.hint_text("Automatic").desired_width(280.0)).on_hover_text("Only needed with more than one Greaseweazle connected");
         ui.separator();
         ui.label(strong("Updates"));
         if let Some(u) = &self.updater {

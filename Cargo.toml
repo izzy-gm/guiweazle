@@ -1,6 +1,6 @@
 [package]
 name = "guiweazle"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 rust-version = "1.95"
 description = "A friendly graphical front end for the Greaseweazle floppy tools (gw)"
@@ -18,7 +18,8 @@ name = "guiweazle"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+# "clipboard" and "links" are off without the default features, and nothing warns about it.
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 egui = "0.38"
 egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

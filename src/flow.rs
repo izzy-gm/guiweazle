@@ -118,7 +118,10 @@ pub fn backup(ctx: &Ctx, j: BackupJob) -> Res<Backup> {
     std::fs::create_dir_all(&j.folder).map_err(|e| format!("Could not use that folder: {e}"))?;
 
     let (cyls, heads) = layout.map_or((drive.tracks, 2), |l| (l.cyls, l.heads()));
-    ctx.map(cyls, heads);
+    match layout.filter(|l| l.under.is_some()) {
+        Some(l) => ctx.map_under(cyls, l.first()),
+        None => ctx.map(cyls, heads),
+    }
     ctx.stage("Copying the disk");
     let tmp = Scratch::new()?;
     let Some(l) = layout else {
@@ -212,6 +215,25 @@ pub fn next_name(name: &str) -> String {
     }
 }
 
+/// Changes which side of a disk a name is for: "Game Side A" becomes "Game Side B". Without a
+/// side in the name, one is added for side B.
+pub fn name_for_side(name: &str, b: bool) -> String {
+    let (from, to) = if b { ('a', 'B') } else { ('b', 'A') };
+    let name = if b { name } else { name.trim_end().trim_end_matches("[side B]") };
+    let name = name.trim_end();
+    let v: Vec<char> = name.chars().collect();
+    let edge = |i: Option<&char>| i.is_none_or(|c| !c.is_alphanumeric());
+    let find = |x: char| (0..v.len().saturating_sub(5)).find(|&i| v[i..i + 5].iter().collect::<String>().eq_ignore_ascii_case("side ") && v[i + 5].eq_ignore_ascii_case(&x) && edge(i.checked_sub(1).map(|j| &v[j])) && edge(v.get(i + 6)));
+    if let Some(i) = find(from) {
+        let c = if v[i + 5].is_lowercase() { to.to_ascii_lowercase() } else { to };
+        return v[..i + 5].iter().chain([&c]).chain(&v[i + 6..]).collect();
+    }
+    if b && find('b').is_none() {
+        return format!("{name} [side B]");
+    }
+    name.to_string()
+}
+
 /// Keeps names usable on every system and free of gw's "::" option marker.
 pub fn clean_name(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
@@ -230,5 +252,12 @@ mod tests {
         assert_eq!(next_name("Diskette"), "Diskette 2");
         assert_eq!(next_name("Música disk 3"), "Música disk 4");
         assert_eq!(clean_name(" a/b::c. "), "a-b--c");
+        assert_eq!(name_for_side("Game Side A Disk 1 of 2", true), "Game Side B Disk 1 of 2");
+        assert_eq!(name_for_side("Game Side B Disk 1 of 2", true), "Game Side B Disk 1 of 2");
+        assert_eq!(name_for_side("Game Side B Disk 1 of 2", false), "Game Side A Disk 1 of 2");
+        assert_eq!(name_for_side("Inside Adventure 1", true), "Inside Adventure 1 [side B]");
+        assert_eq!(name_for_side("Inside Adventure 1 [side B]", false), "Inside Adventure 1");
+        assert_eq!(name_for_side("side a", true), "side b");
+        assert_eq!(name_for_side("Señal side", true), "Señal side [side B]");
     }
 }

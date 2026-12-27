@@ -1,6 +1,6 @@
 //! Advanced mode: every gw command with every option, laid out as a workbench.
 use super::theme::{semi, Palette};
-use super::widgets::{dim, disk_side, format_picker, legend, primary, segments, strong, track_strip};
+use super::widgets::{dim, disk_side, text_field, format_picker, legend, primary, segments, strong, track_strip};
 use super::{App, Confirmed, Dialog, Outcome, ToolState};
 use crate::detect::FormatReport;
 use crate::plan::{self, Action, Group, Kind, Opt, ACTIONS};
@@ -76,7 +76,7 @@ impl App {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let busy = self.busy();
                 for h in 0..2 {
-                    disk_side(ui, &self.map, h, 194.0, busy);
+                    disk_side(ui, &self.map, h, 194.0, busy, false);
                 }
                 legend(ui);
             });
@@ -119,7 +119,7 @@ impl App {
         let Some(a) = action(self.adv.cmd) else {
             ui.heading("Type a command");
             dim(ui, "Runs gw exactly as you type it. Useful for brand-new options.");
-            ui.add(egui::TextEdit::multiline(&mut self.adv.typed).font(egui::TextStyle::Monospace).hint_text("gw rpm --nr 5").desired_rows(4).desired_width(f32::INFINITY));
+            text_field(ui, &mut self.adv.typed, 4, |e| e.font(egui::TextStyle::Monospace).hint_text("gw rpm --nr 5").desired_width(f32::INFINITY));
             return;
         };
         ui.heading(a.label);
@@ -411,7 +411,7 @@ fn field(ui: &mut Ui, id: &str, o: &Opt, v: &mut String, known: &[String]) {
         let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         cell.add(egui::Label::new(o.label).truncate()).on_hover_text(&tip);
         let edit = |ui: &mut Ui, v: &mut String, hint: &str, w: f32| {
-            ui.add(egui::TextEdit::singleline(v).hint_text(hint).desired_width(w)).on_hover_text(&tip);
+            text_field(ui, v, 1, |e| e.hint_text(hint.to_string()).desired_width(w)).on_hover_text(&tip);
         };
         match o.kind {
             Kind::Flag => {}

@@ -2,6 +2,20 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-26
+
+### Added
+
+- Right-click any text field to cut, copy, paste or select all
+
+### Fixed
+
+- Copy and paste work with other apps, including the **Copy** and **Copy all** buttons in Advanced mode. They only worked inside GUIWeazle
+- Web links in the About window open
+- Side B of a flippy disk fills in the lower disk of the diagram, and the two are labelled Side A and Side B
+- **Back up side B** is no longer offered after side B was backed up
+- A name that already has "Side A" in it becomes "Side B" for the second side, instead of getting a second label
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

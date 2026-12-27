@@ -1,6 +1,6 @@
 //! Standard mode: three questions and one button.
 use super::theme::{semi, Palette};
-use super::widgets::{card, dim, disk_side, format_picker, legend, primary, segments, size, strong};
+use super::widgets::{card, dim, disk_side, text_field, format_picker, legend, primary, segments, size, strong};
 use super::{App, Confirmed, Dialog, Done, Outcome, ToolState};
 use crate::combine::{self, CombineJob, Combined};
 use crate::detect::{Confidence, FormatReport};
@@ -464,10 +464,11 @@ impl App {
         let p = Palette::of(ui.ctx());
         let ctx = ui.ctx().clone();
         let busy = self.busy();
+        let letters = self.std.job == Job::Backup && self.std.report.as_ref().is_some_and(|r| r.under.is_some() && r.id == self.std.format);
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for h in 0..2 {
-                disk_side(ui, &self.map, h, 178.0, busy);
+                disk_side(ui, &self.map, h, 178.0, busy, letters);
             }
         });
         legend(ui);
@@ -589,7 +590,7 @@ impl App {
             again = ui.button(t).clicked();
         }
         if next {
-            self.std.name = flow::next_name(self.std.name.trim_end().trim_end_matches("[side B]").trim_end());
+            self.std.name = if self.std.under { flow::next_name(&flow::name_for_side(&self.std.name, false)) } else { flow::next_name(&self.std.name) };
             // A detected format belongs to the last disk; one picked by hand is kept.
             if self.std.report.take().is_some() {
                 self.std.format.clear();
@@ -601,8 +602,7 @@ impl App {
         }
         if other {
             self.std.under = true;
-            let name = self.std.name.trim_end().trim_end_matches("[side A]").trim_end().to_string();
-            self.std.name = format!("{name} [side B]");
+            self.std.name = flow::name_for_side(&self.std.name, true);
             self.ask_backup(&ctx);
         }
         if fresh {
@@ -634,7 +634,8 @@ fn save_fields(ui: &mut Ui, name: &mut String, folder: &mut PathBuf, save: &mut 
     let mut moved = false;
     egui::Grid::new("save").num_columns(2).spacing(vec2(12.0, 7.0)).show(ui, |ui| {
         ui.label("Name");
-        ui.add(egui::TextEdit::singleline(name).hint_text("What's written on the label, e.g. Disk 1 of 4").desired_width(ui.available_width()));
+        let w = ui.available_width();
+        text_field(ui, name, 1, |e| e.hint_text("What's written on the label, e.g. Disk 1 of 4").desired_width(w));
         ui.end_row();
         ui.label("Folder");
         ui.horizontal(|ui| {
