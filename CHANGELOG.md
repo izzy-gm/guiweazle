@@ -2,6 +2,16 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Choose how long Standard mode keeps trying to recover unreadable sectors. The default is still 5 minutes, there's no upper limit, and 0 skips recovery
+
+### Changed
+
+- Recovery is more persistent. It used to give up on a track after 18 reads with nothing new, usually in about a minute. Now it stops early only when half of the chosen time passes with nothing new
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

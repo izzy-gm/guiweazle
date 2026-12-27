@@ -347,8 +347,12 @@ fn another_round_adds_to_the_first() {
     let d = Damaged::new(gw.clone(), 0);
     // Track 7 can't be read at all; one spot on track 12 is gone.
     std::env::set_var("FAKE_DAMAGE", "7.1=1;12.0@4=1;30.0=0.6");
-    let j = d.job(Save::Both);
+    let mut j = d.job(Save::Both);
+    // Something is always missing, so this ends after half of the time without news.
+    j.patience = Duration::from_secs(40);
+    let start = std::time::Instant::now();
     let b = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+    assert!((20..75).contains(&start.elapsed().as_secs()), "took {:?}", start.elapsed());
     eprintln!("found {:?}, recovered {}, gaps {:?}", b.found, b.recovered, b.gaps);
     let (good, total) = b.found.unwrap();
     assert_eq!(total, 720);
@@ -365,7 +369,7 @@ fn another_round_adds_to_the_first() {
     // A different disk must not be mixed in.
     let other = Damaged::new(gw.clone(), 999);
     let v = u.clone();
-    let Err(Stop::Failed(m)) = run(&fake(), move |c| resume(c, &v)) else { panic!("a different disk was accepted") };
+    let Err(Stop::Failed(m)) = run(&fake(), move |c| resume(c, &v, Duration::from_secs(60))) else { panic!("a different disk was accepted") };
     assert!(m.contains("different disk"), "{m}");
     for (f, old) in b.files.iter().zip(&before) {
         assert!(&std::fs::read(&f.0).unwrap() == old, "{} changed", f.0.display());
@@ -375,7 +379,7 @@ fn another_round_adds_to_the_first() {
     // The same disk after a clean: now the rest can be read, and earlier good tracks no longer matter.
     std::env::set_var("FAKE_DISK", d.path("disk.scp"));
     std::env::set_var("FAKE_DAMAGE", "7.1=0.6;30.0=1");
-    let b = run(&fake(), move |c| resume(c, &u)).ok().unwrap();
+    let b = run(&fake(), move |c| resume(c, &u, Duration::from_secs(120))).ok().unwrap();
     assert_eq!(b.found, Some((720, 720)));
     assert!(std::fs::read(&b.files[1].0).unwrap() == d.data);
     assert!(d.decoded(&b.files[0].0) == d.data);
@@ -415,6 +419,20 @@ fn reads_beside_the_track_and_survives_a_loose_cable() {
     std::env::remove_var("FAKE_FAIL");
     assert!(b.note.is_some_and(|n| n.contains("spinning disk")));
     assert!(b.found.is_some_and(|f| f.0 < 720 && f.0 > 700) && b.unfinished.is_some());
+
+    // No time at all skips recovery, and says what is missing.
+    let mut j = d.job(Save::Both);
+    j.patience = Duration::ZERO;
+    let t = Task::spawn(fake(), String::new(), || {}, move |c| backup(c, j));
+    let (b, commands) = loop {
+        if let Some(r) = t.finished() {
+            let reads = t.rx.try_iter().filter(|e| matches!(e, guiweazle::task::Event::Command(c) if c.starts_with("gw read"))).count();
+            break (r.ok().unwrap(), reads);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!((commands, b.recovered, b.files.len()), (1, 0, 2));
+    assert!(b.unfinished.is_some() && !b.gaps.is_empty());
 
     // Finish now keeps what there is.
     std::env::set_var("FAKE_DAMAGE", "9.0@2=1");

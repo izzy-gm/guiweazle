@@ -75,11 +75,15 @@ When it finishes, **Perfect copy** means every sector read correctly. **Next dis
 
 #### Damaged disks
 
-If some sectors can't be read, GUIWeazle reads those tracks again by itself for up to 5 minutes. It moves the head in from both directions, and on a 40-track disk in an 80-track drive it also tries half a track to the side. Every good piece is joined into the same files:
+If some sectors can't be read, GUIWeazle reads those tracks again by itself. It moves the head in from both directions, and on a 40-track disk in an 80-track drive it also tries half a track to the side. Every good piece is joined into the same files:
 
 - The flux file gets the turns of the disk that hold the recovered sectors. They are real reads, with nothing filled in or guessed. The file grows if a track needs more turns than the others.
 - The image is made from that flux file, so both have the same sectors.
 - The finished files are checked again before the result is shown.
+
+Step 3 has the longest time to spend on this. It starts at 5 minutes and can be as long as you like, though more reading also wears a fragile disk. Recovery stops early once everything is recovered, or if half of that time passes with nothing new. Tracks where nothing can be read get fewer tries, because they are often just unformatted.
+
+Set it to 0 to skip recovery. You can still start it from the result with **Try to recover more**, which then takes up to 5 minutes.
 
 **Finish now** saves what has been recovered so far. **Stop** ends without saving.
 

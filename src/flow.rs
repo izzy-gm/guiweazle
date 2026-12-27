@@ -64,7 +64,6 @@ pub struct Unfinished {
     rescue: Rescue,
     files: Vec<PathBuf>,
     save: Save,
-    patience: Duration,
     pub name: String,
 }
 
@@ -124,23 +123,23 @@ pub fn backup(ctx: &Ctx, j: BackupJob) -> Res<Backup> {
         return Ok(Backup { files, found: None, recovered: 0, gaps: vec![], note: None, unfinished: None, drive, report });
     };
     let rescue = Rescue::first_read(ctx, l, drive, j.revs, &tmp.0)?;
-    let u = Unfinished { rescue, files, save: j.save, patience: j.patience, name: j.name };
-    complete(ctx, u, &tmp, j.overwrite, report)
+    let u = Unfinished { rescue, files, save: j.save, name: j.name };
+    complete(ctx, u, &tmp, j.patience, j.overwrite, report)
 }
 
 /// Another round on a disk that still had gaps, adding to what was read before.
-pub fn resume(ctx: &Ctx, u: &Unfinished) -> Res<Backup> {
+pub fn resume(ctx: &Ctx, u: &Unfinished, patience: Duration) -> Res<Backup> {
     let tmp = Scratch::new()?;
     u.rescue.check_same_disk(ctx, &tmp.0)?;
     let u = Unfinished { rescue: u.rescue.clone(), files: u.files.clone(), name: u.name.clone(), ..*u };
-    complete(ctx, u, &tmp, true, None)
+    complete(ctx, u, &tmp, patience, true, None)
 }
 
-fn complete(ctx: &Ctx, mut u: Unfinished, tmp: &Scratch, overwrite: bool, report: Option<FormatReport>) -> Res<Backup> {
+fn complete(ctx: &Ctx, mut u: Unfinished, tmp: &Scratch, patience: Duration, overwrite: bool, report: Option<FormatReport>) -> Res<Backup> {
     let ext = u.rescue.layout.format.ext;
     let (flux, image) = (tmp.0.join("disk.scp"), tmp.0.join(format!("disk.{ext}")));
     let Finished { total, gaps, recovered, note } =
-        if u.save == Save::Flux && u.rescue.clean() { u.rescue.save_first(&flux)? } else { u.rescue.run(ctx, &tmp.0, u.patience, &flux, &image)? };
+        if u.save == Save::Flux && u.rescue.clean() { u.rescue.save_first(&flux)? } else { u.rescue.run(ctx, &tmp.0, patience, &flux, &image)? };
     let made: Vec<_> = u.files.iter().map(|f| (if f.extension().is_some_and(|e| e == "scp") { flux.clone() } else { image.clone() }, f.clone())).collect();
     let files = publish(&made, overwrite)?;
     let lost: u32 = gaps.iter().map(|g| g.2).sum();

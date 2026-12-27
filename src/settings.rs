@@ -48,6 +48,8 @@ pub struct Settings {
     pub folder: Option<PathBuf>,
     pub save: Save,
     pub revs: u32,
+    /// The longest Standard mode may spend on sectors it can't read. 0 skips recovery.
+    pub recovery_minutes: u32,
     /// Advanced-mode choices, keyed by "command option".
     pub values: BTreeMap<String, String>,
 }
@@ -63,6 +65,7 @@ impl Default for Settings {
             folder: None,
             save: Save::Both,
             revs: 3,
+            recovery_minutes: 5,
             values: BTreeMap::new(),
         }
     }

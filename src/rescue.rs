@@ -14,12 +14,31 @@ use std::time::{Duration, Instant};
 type Track = (u32, u32);
 type Sectors = BTreeSet<usize>;
 
-/// How long to keep trying before finishing with what there is.
-pub const PATIENCE: Duration = Duration::from_secs(300);
-/// Reads in a row that may find nothing new before a track is given up.
-const TRIES: u32 = 18;
-/// The same for tracks with nothing readable, which are often just unformatted.
+/// Reads of a track with nothing readable, for each 5 minutes allowed. Such tracks are
+/// often just unformatted, so they don't get all of the time.
 const TRIES_EMPTY: u32 = 3;
+
+/// How long to keep trying.
+struct Limit {
+    start: Instant,
+    longest: Duration,
+    /// When something new last turned up.
+    news: Instant,
+}
+
+impl Limit {
+    fn new(longest: Duration) -> Self {
+        let start = Instant::now();
+        Limit { start, longest, news: start }
+    }
+    /// Half the time without a new sector means more is unlikely.
+    fn over(&self) -> bool {
+        self.start.elapsed() >= self.longest || self.news.elapsed() >= self.longest / 2
+    }
+    fn tries_empty(&self) -> u32 {
+        TRIES_EMPTY.saturating_mul((self.longest.as_secs() / 300).clamp(1, 1 << 20) as u32)
+    }
+}
 /// Cylinders per command, so that stopping doesn't take long.
 const CHUNK: usize = 8;
 
@@ -100,7 +119,7 @@ impl Rescue {
 
     /// Reads bad tracks until they are complete, nothing new turns up, time runs out or the
     /// user has had enough. Returns a note when a device error ended it early.
-    fn reread(&mut self, ctx: &Ctx, tmp: &Path, until: Instant) -> Res<Option<String>> {
+    fn reread(&mut self, ctx: &Ctx, tmp: &Path, limit: &mut Limit) -> Res<Option<String>> {
         let mut idle: BTreeMap<Track, u32> = BTreeMap::new();
         let mut round = 0;
         let mut errors = 0;
@@ -110,12 +129,8 @@ impl Rescue {
             let todo: Vec<Track> = bad
                 .into_iter()
                 .filter(|t| {
-                    let limit = match self.known(*t).is_empty() {
-                        true if empty > 10 => 1,
-                        true => TRIES_EMPTY,
-                        false => TRIES,
-                    };
-                    idle.get(t).copied().unwrap_or(0) < limit
+                    let most = if empty > 10 { 1 } else { limit.tries_empty() };
+                    !self.known(*t).is_empty() || idle.get(t).copied().unwrap_or(0) < most
                 })
                 .collect();
             if todo.is_empty() {
@@ -132,7 +147,7 @@ impl Rescue {
             }
             round += 1;
             for (cyls, heads) in chunks(&todo, if way == Approach::Above { 1 } else { CHUNK }) {
-                if ctx.finish_asked() || Instant::now() >= until {
+                if ctx.finish_asked() || limit.over() {
                     return Ok(None);
                 }
                 let left = self.missing();
@@ -141,6 +156,9 @@ impl Rescue {
                 match self.reread_chunk(ctx, tmp, way, &cyls, &heads) {
                     Ok(new) => {
                         errors = 0;
+                        if !new.is_empty() {
+                            limit.news = Instant::now();
+                        }
                         for t in cyls.iter().flat_map(|&c| heads.iter().map(move |&h| (c, h))).filter(|t| todo.contains(t)) {
                             *idle.entry(t).or_default() += 1;
                             if new.contains(&t) {
@@ -287,12 +305,12 @@ impl Rescue {
 
     /// Recovers what it can and leaves the finished files in `flux` and `image`.
     pub fn run(&mut self, ctx: &Ctx, tmp: &Path, patience: Duration, flux: &Path, image: &Path) -> Res<Finished> {
-        let until = Instant::now() + patience;
+        let mut limit = Limit::new(patience);
         let mut note = None;
         for last in [false, true] {
-            if self.missing() > 0 {
+            if self.missing() > 0 && !patience.is_zero() {
                 ctx.allow_finish(true);
-                let r = self.reread(ctx, tmp, until);
+                let r = self.reread(ctx, tmp, &mut limit);
                 ctx.allow_finish(false);
                 note = r?;
                 ctx.stage("Joining the recovered sectors");
@@ -426,6 +444,16 @@ mod tests {
         assert_eq!(cover(&sets, &s(&[0, 1, 2, 3, 4])), [0, 2]);
         assert_eq!(cover(&[s(&[1]), s(&[1])], &s(&[1])), [0]);
         assert!(cover(&sets, &s(&[])).is_empty());
+    }
+
+    #[test]
+    fn any_limit_works() {
+        for m in [1, 5, 600, u64::from(u32::MAX)] {
+            let l = Limit::new(Duration::from_secs(m * 60));
+            assert!(!l.over() && l.tries_empty() >= TRIES_EMPTY);
+        }
+        assert!(Limit::new(Duration::ZERO).over());
+        assert_eq!(Limit::new(Duration::from_secs(1800)).tries_empty(), 18);
     }
 
     #[test]

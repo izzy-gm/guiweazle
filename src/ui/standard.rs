@@ -6,11 +6,11 @@ use crate::detect::{Confidence, FormatReport};
 use crate::flow::{self, BackupJob, Unfinished};
 use crate::formats::{self, Media};
 use crate::plan::Layout;
-use crate::rescue::PATIENCE;
 use crate::settings::{Save, Settings};
 use egui::{vec2, RichText, Ui};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct State {
     writing: bool,
@@ -23,6 +23,8 @@ pub struct State {
     input_format: String,
     /// A damaged disk that can still get another round.
     pub(super) unfinished: Option<Arc<Unfinished>>,
+    /// The recovery time the current job was started with.
+    minutes: u32,
 }
 
 impl State {
@@ -38,6 +40,7 @@ impl State {
             input: None,
             input_format: String::new(),
             unfinished: None,
+            minutes: 0,
         }
     }
 
@@ -59,7 +62,7 @@ impl App {
         egui::Panel::right("disk").resizable(false).exact_size(330.0).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(16))).show(ui, |ui| self.progress_side(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(20, 14))).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.spacing_mut().item_spacing.y = 7.0;
                 ui.set_width(ui.available_width() - 4.0);
                 let busy = self.busy();
                 ui.add_enabled_ui(!busy, |ui| {
@@ -182,7 +185,7 @@ impl App {
         let ctx = ui.ctx().clone();
         card(ui, |ui| {
             ui.label(strong("3. Name it and save").size(16.0));
-            egui::Grid::new("save").num_columns(2).spacing(vec2(12.0, 10.0)).show(ui, |ui| {
+            egui::Grid::new("save").num_columns(2).spacing(vec2(12.0, 7.0)).show(ui, |ui| {
                 ui.label("Name");
                 ui.add(egui::TextEdit::singleline(&mut self.std.name).hint_text("What's written on the label, e.g. Disk 1 of 4").desired_width(ui.available_width()));
                 ui.end_row();
@@ -210,6 +213,21 @@ impl App {
                 Save::Flux => "An exact copy of the disk's signal (.scp). You can make an image from it later.",
                 Save::Image => "Just the files and sectors, for emulators. Copy protection and damaged areas aren't kept.",
             });
+            ui.horizontal(|ui| {
+                let m = &mut self.s.recovery_minutes;
+                ui.label("If some sectors can't be read, keep trying for up to");
+                if ui.add_enabled(*m > 0, egui::Button::new("−")).clicked() {
+                    *m -= 1;
+                }
+                ui.add(egui::DragValue::new(m).range(0..=u32::MAX).speed(0.1)).on_hover_text("Click to type a number");
+                if ui.button("+").clicked() {
+                    *m = m.saturating_add(1);
+                }
+                ui.label(if *m == 1 { "minute" } else { "minutes" });
+                dim(ui, "0 skips recovery");
+            })
+            .response
+            .on_hover_text("More time can recover more, but it also wears a fragile disk. GUIWeazle stops early once everything is recovered, or if half of this time passes with nothing new.");
             ui.horizontal(|ui| {
                 let ready = self.info.connected && !flow::clean_name(&self.std.name).is_empty();
                 let b = primary(ui, "Back up this disk", 17.0, ready);
@@ -245,6 +263,7 @@ impl App {
     }
 
     pub(super) fn start_backup(&mut self, ctx: &egui::Context, overwrite: bool) {
+        let patience = self.patience(self.s.recovery_minutes);
         let job = BackupJob {
             drive: self.s.drive.clone(),
             layout: self.std.layout(&self.s),
@@ -254,16 +273,24 @@ impl App {
             folder: self.std.folder.clone(),
             name: flow::clean_name(&self.std.name),
             overwrite,
-            patience: PATIENCE,
+            patience,
         };
         self.std.unfinished = None;
         self.std.unknown_ok = false;
         self.start(ctx, "Backing up the disk", move |c| Ok(Done::Backup(flow::backup(c, job)?)));
     }
 
+    fn patience(&mut self, minutes: u32) -> Duration {
+        self.std.minutes = minutes;
+        Duration::from_secs(u64::from(minutes) * 60)
+    }
+
     fn resume(&mut self, ctx: &egui::Context) {
         let Some(u) = self.std.unfinished.clone() else { return };
-        self.start(ctx, "Recovering the disk", move |c| Ok(Done::Backup(flow::resume(c, &u)?)));
+        // Asking for another round means recovery is wanted, even when it's normally skipped.
+        let m = self.s.recovery_minutes;
+        let patience = self.patience(if m == 0 { 5 } else { m });
+        self.start(ctx, "Recovering the disk", move |c| Ok(Done::Backup(flow::resume(c, &u, patience)?)));
     }
 
     fn write_cards(&mut self, ui: &mut Ui) {
@@ -348,7 +375,9 @@ impl App {
             let Some(t) = &self.task else { return };
             let (stopping, finishing) = (t.cancelling(), t.finishing());
             if t.can_finish() {
-                ui.label("Some of this disk is hard to read. GUIWeazle is reading those tracks again and keeping every good piece. This takes up to 5 minutes.");
+                let m = self.std.minutes;
+                let s = if m == 1 { "" } else { "s" };
+                ui.label(format!("Some of this disk is hard to read. GUIWeazle is reading those tracks again and keeping every good piece. This takes up to {m} minute{s}."));
             }
             ui.horizontal(|ui| {
                 if t.can_finish() {
@@ -379,7 +408,8 @@ impl App {
                     Some((g, t)) => {
                         let extra = if b.recovered > 0 { format!(" More reads recovered {} of them.", b.recovered) } else { String::new() };
                         let first = unreadable(t - g + b.recovered);
-                        (p.partial, "Saved, with gaps", format!("{first} at first.{extra} The files have {g} of {t} sectors."))
+                        let when = if b.recovered > 0 { " at first" } else { "" };
+                        (p.partial, "Saved, with gaps", format!("{first}{when}.{extra} The files have {g} of {t} sectors."))
                     }
                     None => (p.done, "Flux saved", "The signal was copied. Without a format, GUIWeazle can't check it for errors.".to_string()),
                 };
