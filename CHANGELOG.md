@@ -2,6 +2,16 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-26
+
+### Fixed
+
+- The app no longer contains folder paths from the computer it was built on
+
+### Changed
+
+- The release script can publish to GitHub as well as Gitea
+
 ## [0.1.0] - 2026-12-26
 
 First version.

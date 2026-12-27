@@ -1,6 +1,6 @@
 [package]
 name = "guiweazle"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.95"
 description = "A friendly graphical front end for the Greaseweazle floppy tools (gw)"
@@ -34,4 +34,4 @@ tempfile = "3"
 
 [profile.release]
 lto = "thin"
-strip = "debuginfo"
+strip = true

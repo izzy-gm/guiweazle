@@ -18,6 +18,13 @@ else
     set --
 fi
 
+# Rust records source paths for its error messages. Shorten them so the app
+# doesn't reveal the home folder of whoever built it.
+sep=$(printf '\037')
+flags="--remap-path-prefix=$HOME=/build${sep}--remap-path-prefix=$SRCROOT=/build/guiweazle"
+CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$sep}$flags"
+export CARGO_ENCODED_RUSTFLAGS
+
 bins=""
 for arch in $ARCHS; do
     case "$arch" in

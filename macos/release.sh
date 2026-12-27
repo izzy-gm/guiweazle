@@ -5,7 +5,8 @@
 #
 # Needs Xcode, signed in to the Apple developer account that owns the app
 # (Xcode > Settings > Accounts), and a clean, committed working copy.
-# Publishing uses the Gitea server that the "origin" remote points to.
+# Publishes to the Gitea server that the "origin" remote points to and, when there
+# is a remote named "github", to GitHub using the gh program.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -59,6 +60,9 @@ done
 say "Making the installer"
 SRCROOT=$PWD BUILT_PRODUCTS_DIR=$PWD/dist sh macos/make-installer.sh
 xcrun stapler validate dist/GUIWeazle.app || fail "The app is not notarized, so it was not published."
+if LC_ALL=C grep -qF "$HOME" dist/GUIWeazle.app/Contents/MacOS/GUIWeazle; then
+    fail "The app contains the path of your home folder, so it was not published."
+fi
 dmg=$(ls dist/GUIWeazle-"$version"-*.dmg)
 
 say "Pushing the source and the $tag tag"
@@ -66,12 +70,32 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "G
 [ "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)" ] || fail "The tag $tag points to a different commit."
 git push origin HEAD "refs/tags/$tag"
 
+cat > dist/release-notes.md <<N
+GUIWeazle backs up and writes floppy disks with a [Greaseweazle](https://github.com/keirf/greaseweazle), without the command line.
+
+**To install:** download the \`.dmg\`, open it, and drag GUIWeazle to Applications. It needs macOS $(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = \([0-9]*\).*/\1/p' macos/Config.xcconfig) or newer. Files marked "apple-silicon" are for Macs with an Apple chip.
+$notes
+N
+
+if url=$(git remote get-url github 2>/dev/null); then
+    say "Publishing to GitHub"
+    git push github HEAD "refs/tags/$tag"
+    gh_repo=$(printf '%s' "$url" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
+    if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
+        gh release create "$tag" "$dmg" "$dmg.sha256" --repo "$gh_repo" --verify-tag \
+            --title "GUIWeazle $version" --notes-file dist/release-notes.md
+    else
+        echo "gh isn't signed in, so create the release by hand at https://github.com/$gh_repo/releases/new?tag=$tag"
+        echo "Add $dmg and $dmg.sha256. The text for it is in dist/release-notes.md"
+    fi
+fi
+
 # https://host/owner/name.git -> https://host and owner/name
 remote=$(git remote get-url origin | sed -E 's#^(https?://)[^/@]*@#\1#; s#\.git$##; s#/$##')
 repo=$(printf '%s' "$remote" | sed -E 's#^https?://[^/]+/##')
 host=$(printf '%s' "$remote" | sed -E 's#^(https?://[^/]+)/.*#\1#')
 
-say "Publishing the release"
+say "Publishing to Gitea"
 echo "Paste a Gitea access token with permission to write to repositories. It isn't shown or saved."
 echo "Make one at $host/user/settings/applications, or press Return to publish by hand."
 printf 'Token: '
@@ -82,7 +106,6 @@ stty echo 2>/dev/null || true
 echo
 
 if [ -z "$token" ]; then
-    printf '%s\n' "$notes" > dist/release-notes.md
     echo "Create the release at $remote/releases/new?tag=$tag"
     echo "Add these files to it: $dmg and $dmg.sha256"
     echo "The text for it is in dist/release-notes.md"
@@ -93,7 +116,7 @@ fi
 api() { printf 'header = "Authorization: token %s"\n' "$token" | curl -sS --fail-with-body -K - "$@"; }
 id_of() { python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'; }
 
-body=$(TAG=$tag VERSION=$version NOTES=$notes python3 -c 'import json,os; e=os.environ; print(json.dumps({"tag_name": e["TAG"], "name": "GUIWeazle " + e["VERSION"], "body": e["NOTES"].strip(), "draft": True}))')
+body=$(TAG=$tag VERSION=$version NOTES=$(cat dist/release-notes.md) python3 -c 'import json,os; e=os.environ; print(json.dumps({"tag_name": e["TAG"], "name": "GUIWeazle " + e["VERSION"], "body": e["NOTES"].strip(), "draft": True}))')
 made=$(api -X POST -H "Content-Type: application/json" -d "$body" "$host/api/v1/repos/$repo/releases") || fail "The server refused: $made"
 id=$(printf '%s' "$made" | id_of)
 for f in "$dmg" "$dmg.sha256"; do

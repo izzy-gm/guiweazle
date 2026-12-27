@@ -46,7 +46,7 @@ Installing the private copy needs Python 3.8 or newer and an internet connection
 
 ## Getting started
 
-1. Download the `.dmg` file from the project's **Releases** page, open it, and drag GUIWeazle to your Applications folder.
+1. Download the `.dmg` file from the project's [**Releases** page](https://github.com/izzy-gm/guiweazle/releases), open it, and drag GUIWeazle to your Applications folder.
 2. Connect the Greaseweazle and the drive, then open GUIWeazle.
 3. If it asks to set up the tools, click **Install the tools**.
 4. Check that the top right corner says your Greaseweazle is connected. If you plug it in later, click **Check again**.
@@ -173,7 +173,7 @@ cargo run --release
 
 ### Publishing a release
 
-`sh macos/release.sh` does the whole job: it builds the app, signs it with a Developer ID, waits for Apple to notarize it, makes the installer, and publishes everything to the project's Gitea server. You need to be signed in to a paid Apple developer account in Xcode.
+`sh macos/release.sh` does the whole job: it builds the app, signs it with a Developer ID, waits for Apple to notarize it, makes the installer, and publishes everything to the project's Gitea server and to GitHub. GitHub needs the [`gh`](https://cli.github.com) program, signed in with `gh auth login`. You need to be signed in to a paid Apple developer account in Xcode.
 
 To make only the disk image, build the **Installer** scheme in Xcode. It uses the notarized app in `dist` if there is one, or the app Xcode has just built. The result appears in `dist`.
 
