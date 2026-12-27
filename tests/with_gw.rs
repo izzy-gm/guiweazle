@@ -30,6 +30,16 @@ macro_rules! need_gw {
 fn run<T: Send + 'static>(gw: &Path, f: impl FnOnce(&guiweazle::task::Ctx) -> Res<T> + Send + 'static) -> Res<T> {
     let t = Task::spawn(gw.to_path_buf(), String::new(), || {}, f);
     loop {
+        if std::env::var_os("SHOW_GW").is_some() {
+            for e in t.rx.try_iter() {
+                match e {
+                    guiweazle::task::Event::Command(c) => eprintln!("$ {c}"),
+                    guiweazle::task::Event::Line(l) if l.starts_with("Found") || l.contains(". ") && l.contains(": ") && l.len() < 60 => eprintln!("  {l}"),
+                    guiweazle::task::Event::Stage(l) => eprintln!("- {l}"),
+                    _ => {}
+                }
+            }
+        }
         if let Some(r) = t.finished() {
             return r;
         }
@@ -237,6 +247,7 @@ fn one_button_backup() {
         folder: folder.clone(),
         name: "Test disk 1".into(),
         overwrite,
+        patience: Duration::from_secs(60),
     };
     let j = job(Save::Both, false);
     let b = run(&fake(), move |c| backup(c, j)).unwrap();
@@ -247,6 +258,179 @@ fn one_button_backup() {
     assert!(run(&fake(), move |c| backup(c, j)).is_err());
     let j = job(Save::Image, true);
     assert!(run(&fake(), move |c| backup(c, j)).is_ok());
+}
+
+/// A pretend 360K disk with weak spots in a 1.2 MB drive.
+struct Damaged {
+    dir: tempfile::TempDir,
+    data: Vec<u8>,
+    gw: PathBuf,
+}
+
+impl Damaged {
+    fn new(gw: PathBuf, seed: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let f = find("ibm.360").unwrap();
+        let data: Vec<u8> = (seed..seed + f.bytes as usize).map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        let d = Damaged { dir, data, gw };
+        std::fs::write(d.path("in.img"), &d.data).unwrap();
+        // Three turns, like a real read.
+        output(&d.gw, &plan::convert(&plan::Layout::new(f, &Drive::default()), true, &d.path("in.img").to_string_lossy(), &format!("{}::revs=3", d.path("disk.scp").to_string_lossy())));
+        for (k, v) in [("REAL_GW", d.gw.to_str().unwrap()), ("FAKE_DISK", d.path("disk.scp").to_str().unwrap()), ("FAKE_STEP", "2"), ("FAKE_RPM", "360"), ("FAKE_TRACKS", "80"), ("FAKE_UNIT", "A")] {
+            std::env::set_var(k, v);
+        }
+        d
+    }
+    fn path(&self, n: &str) -> PathBuf {
+        self.dir.path().join(n)
+    }
+    fn job(&self, save: guiweazle::settings::Save) -> guiweazle::flow::BackupJob {
+        let drive = Drive { media: Media::Five, tracks: 80, known: true, ..Default::default() };
+        guiweazle::flow::BackupJob {
+            layout: Some(plan::Layout::new(find("ibm.360").unwrap(), &drive)),
+            drive,
+            unknown_ok: false,
+            save,
+            revs: 3,
+            folder: self.path("out"),
+            name: "Worn disk".into(),
+            overwrite: true,
+            patience: Duration::from_secs(120),
+        }
+    }
+    /// Decodes a flux file from scratch, the way any other program would.
+    fn decoded(&self, scp: &Path) -> Vec<u8> {
+        let out = self.path("again.img");
+        output(&self.gw, &plan::convert(&plan::Layout::new(find("ibm.360").unwrap(), &Drive::default()), true, &scp.to_string_lossy(), &out.to_string_lossy()));
+        std::fs::read(out).unwrap()
+    }
+}
+
+/// Where a track's data sits in a 360K image.
+fn span(c: usize, h: usize) -> std::ops::Range<usize> {
+    let at = (c * 2 + h) * 9 * 512;
+    at..at + 9 * 512
+}
+
+#[test]
+fn recovers_weak_sectors_into_both_files() {
+    use guiweazle::flow::backup;
+    use guiweazle::settings::Save;
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw, 0);
+    std::env::set_var("FAKE_DAMAGE", "5.0=0.6;5.1@3=0.85;20.1=0.6;39.0@8=0.85");
+    for save in [Save::Both, Save::Flux, Save::Image] {
+        let j = d.job(save);
+        let b = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+        eprintln!("{save:?}: found {:?}, recovered {}, gaps {:?}, files {:?}", b.found, b.recovered, b.gaps, b.files);
+        assert_eq!(b.found, Some((720, 720)));
+        assert!(b.recovered > 0 && b.unfinished.is_none() && b.gaps.is_empty());
+        for (f, _) in &b.files {
+            let got = if f.extension().unwrap() == "scp" { d.decoded(f) } else { std::fs::read(f).unwrap() };
+            assert!(got == d.data, "{} differs from the disk", f.display());
+        }
+    }
+    // Nothing but the finished files is left behind.
+    let mut left: Vec<_> = std::fs::read_dir(d.path("out")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["Worn disk.img", "Worn disk.scp"]);
+    std::env::remove_var("FAKE_DAMAGE");
+}
+
+#[test]
+fn another_round_adds_to_the_first() {
+    use guiweazle::flow::{backup, resume};
+    use guiweazle::settings::Save;
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw.clone(), 0);
+    // Track 7 can't be read at all; one spot on track 12 is gone.
+    std::env::set_var("FAKE_DAMAGE", "7.1=1;12.0@4=1;30.0=0.6");
+    let j = d.job(Save::Both);
+    let b = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+    eprintln!("found {:?}, recovered {}, gaps {:?}", b.found, b.recovered, b.gaps);
+    let (good, total) = b.found.unwrap();
+    assert_eq!(total, 720);
+    assert_eq!(b.gaps.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(), [(7, 1), (12, 0)]);
+    assert_eq!(good, 720 - b.gaps.iter().map(|g| g.2).sum::<u32>());
+    let img = std::fs::read(&b.files[1].0).unwrap();
+    for t in 0..80 {
+        let same = img[span(t / 2, t % 2)] == d.data[span(t / 2, t % 2)];
+        assert_eq!(same, ![(7, 1), (12, 0)].contains(&(t / 2, t % 2)), "track {}.{}", t / 2, t % 2);
+    }
+    let before: Vec<_> = b.files.iter().map(|f| std::fs::read(&f.0).unwrap()).collect();
+    let u = b.unfinished.unwrap();
+
+    // A different disk must not be mixed in.
+    let other = Damaged::new(gw.clone(), 999);
+    let v = u.clone();
+    let Err(Stop::Failed(m)) = run(&fake(), move |c| resume(c, &v)) else { panic!("a different disk was accepted") };
+    assert!(m.contains("different disk"), "{m}");
+    for (f, old) in b.files.iter().zip(&before) {
+        assert!(&std::fs::read(&f.0).unwrap() == old, "{} changed", f.0.display());
+    }
+    drop(other);
+
+    // The same disk after a clean: now the rest can be read, and earlier good tracks no longer matter.
+    std::env::set_var("FAKE_DISK", d.path("disk.scp"));
+    std::env::set_var("FAKE_DAMAGE", "7.1=0.6;30.0=1");
+    let b = run(&fake(), move |c| resume(c, &u)).ok().unwrap();
+    assert_eq!(b.found, Some((720, 720)));
+    assert!(std::fs::read(&b.files[1].0).unwrap() == d.data);
+    assert!(d.decoded(&b.files[0].0) == d.data);
+    std::env::remove_var("FAKE_DAMAGE");
+}
+
+#[test]
+fn reads_beside_the_track_and_survives_a_loose_cable() {
+    use guiweazle::flow::backup;
+    use guiweazle::settings::Save;
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw, 0);
+    std::env::set_var("FAKE_DAMAGE", "9.0@2=1");
+    std::env::set_var("FAKE_BESIDE", "1");
+    let j = d.job(Save::Both);
+    let b = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+    std::env::remove_var("FAKE_BESIDE");
+    eprintln!("beside: found {:?}, recovered {}, gaps {:?}", b.found, b.recovered, b.gaps);
+    assert_eq!(b.found, Some((720, 720)));
+    assert!(std::fs::read(&b.files[1].0).unwrap() == d.data);
+
+    // The drive stops answering once recovery starts: the first read is still saved.
+    let flag = d.path("unplugged");
+    std::env::set_var("FAKE_FAIL", &flag);
+    let j = d.job(Save::Both);
+    let t = Task::spawn(fake(), String::new(), || {}, move |c| backup(c, j));
+    let b = loop {
+        if t.can_finish() && !flag.exists() {
+            std::fs::write(&flag, "").unwrap();
+        }
+        if let Some(r) = t.finished() {
+            break r.ok().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    std::env::remove_var("FAKE_FAIL");
+    assert!(b.note.is_some_and(|n| n.contains("spinning disk")));
+    assert!(b.found.is_some_and(|f| f.0 < 720 && f.0 > 700) && b.unfinished.is_some());
+
+    // Finish now keeps what there is.
+    std::env::set_var("FAKE_DAMAGE", "9.0@2=1");
+    let j = d.job(Save::Both);
+    let t = Task::spawn(fake(), String::new(), || {}, move |c| backup(c, j));
+    let b = loop {
+        if t.can_finish() {
+            t.finish();
+        }
+        if let Some(r) = t.finished() {
+            break r.ok().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!(b.note.is_none() && b.files.len() == 2 && b.unfinished.is_some());
+    std::env::remove_var("FAKE_DAMAGE");
 }
 
 #[test]

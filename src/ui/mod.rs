@@ -186,6 +186,7 @@ impl App {
                 if let Some(r) = b.report.take() {
                     self.set_format(r);
                 }
+                self.std.unfinished = b.unfinished.clone();
                 self.outcome = Outcome::Backup(b);
             }
             Ok(Done::Written(w)) => {

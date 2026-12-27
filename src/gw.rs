@@ -171,6 +171,24 @@ pub fn parse_track(line: &str) -> Option<TrackLine> {
     Some(TrackLine { cyl, head, state, good, total, retry: msg.contains("Retry #") })
 }
 
+/// Which sectors were good, by (cylinder, head).
+pub type Grid = std::collections::BTreeMap<(u32, u32), Vec<bool>>;
+
+/// Reads the table gw prints at the end: a row per sector, a column per cylinder in `cyls`.
+pub fn parse_grid(text: &str, cyls: &[u32]) -> Grid {
+    let mut g = Grid::new();
+    let rows = text.lines().skip_while(|l| !l.starts_with("H. S: ")).skip(1);
+    for l in rows {
+        let Some((head, cells)) = l.split_once(": ").and_then(|(a, b)| Some((a.split_once('.')?.0.parse().ok()?, b))) else { break };
+        for (&c, x) in cyls.iter().zip(cells.chars()) {
+            if x == '.' || x == 'X' {
+                g.entry((c, head)).or_default().push(x == '.');
+            }
+        }
+    }
+    g
+}
+
 /// "Found 720 sectors of 720 (100%)"
 pub fn parse_found(line: &str) -> Option<(u32, u32)> {
     let mut w = line.strip_prefix("Found ")?.split_whitespace();
@@ -247,6 +265,14 @@ mod tests {
         assert_eq!(parse_track("T5.1 -> Drive 10.1: Writing Track (IBM MFM (9/9 sectors))").unwrap().cyl, 5);
         assert!(parse_track("T3.0: Giving up: 5 sectors missing").is_none());
         assert!(parse_track("Track 5: hello").is_none());
+    }
+
+    #[test]
+    fn sector_table() {
+        let g = parse_grid("T1.0: x\nCyl-> 0\nH. S: 57\n0. 0: .X\n0. 1: ..\n1. 0: . \nFound 4 sectors of 5 (80%)\n", &[5, 7]);
+        assert_eq!(g[&(7, 0)], [false, true]);
+        assert_eq!(g[&(5, 1)], [true]);
+        assert!(!g.contains_key(&(7, 1)));
     }
 
     #[test]

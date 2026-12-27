@@ -1,5 +1,5 @@
 use super::theme::{semi, Palette};
-use crate::gw::{State, TrackLine};
+use crate::gw::TrackLine;
 use egui::{pos2, vec2, Align2, Button, Color32, CornerRadius, FontId, Frame, Rect, Response, RichText, Sense, Stroke, Ui};
 
 /// Track results for both sides of the disk.
@@ -32,9 +32,6 @@ impl DiskMap {
     }
     pub fn count(&self) -> u32 {
         self.cells.iter().flatten().count() as u32
-    }
-    pub fn problems(&self) -> Vec<(u32, u32)> {
-        self.cells.iter().flatten().filter(|t| matches!(t.state, State::Bad | State::Partial)).map(|t| (t.cyl, t.head)).collect()
     }
     pub fn progress(&self) -> f32 {
         (self.count() as f32 / (self.cyls.max(1) * self.heads.max(1)) as f32).min(1.0)

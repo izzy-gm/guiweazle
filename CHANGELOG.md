@@ -2,6 +2,23 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+
+- Standard mode recovers damaged disks. It reads bad tracks again for up to 5 minutes, approaching them from both directions, and joins every good sector it finds into the finished flux file and image
+- **Finish now** ends recovery early and saves what was found
+- **Try to recover more** starts another round after cleaning the disk or drive, and adds to what was already recovered. It checks first that the same disk is in the drive
+
+### Changed
+
+- Sector counts come from the finished files, not from what was seen while reading
+- Backups are put in place only when they're complete, so stopping one no longer leaves partial files, and replacing one keeps the old files until the new ones are ready
+
+### Fixed
+
+- Sectors that `gw` only got on a retry could be missing from the flux file, and from the image when saving both, even though the backup was reported as perfect. **If a disk needed retries with an earlier version, back it up again.** Disks that read cleanly the first time, and backups saved as **Image only**, aren't affected
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

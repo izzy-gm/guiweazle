@@ -1,6 +1,9 @@
 //! SuperCard Pro flux files: reading, pulse statistics and IBM/Amiga sector recognition.
 use std::collections::BTreeMap;
 
+#[path = "scp_raw.rs"]
+pub mod raw;
+
 #[derive(Default, Clone)]
 pub struct Track {
     /// Time between flux reversals in nanoseconds, all revolutions joined.

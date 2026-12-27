@@ -1,12 +1,14 @@
 //! The Standard-mode jobs: several `gw` commands joined into one button.
 use crate::detect::{self, FormatReport};
 use crate::formats::Format;
-use crate::gw;
 use crate::plan::{self, Layout};
+use crate::rescue::{Finished, Rescue};
 use crate::settings::{Drive, Save};
 use crate::task::{Ctx, Res, Stop};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// A scratch folder that cleans up after itself.
 pub struct Scratch(pub PathBuf);
@@ -37,15 +39,33 @@ pub struct BackupJob {
     pub folder: PathBuf,
     pub name: String,
     pub overwrite: bool,
+    /// How long to spend on damaged tracks.
+    pub patience: Duration,
 }
 
-#[derive(Debug)]
 pub struct Backup {
     pub files: Vec<(PathBuf, u64)>,
+    /// Good sectors and total, counted in the finished files.
     pub found: Option<(u32, u32)>,
+    /// Sectors the first read missed and later ones got.
+    pub recovered: u32,
+    /// Track, side and number of sectors still missing.
+    pub gaps: Vec<(u32, u32, u32)>,
+    /// Why recovery ended early, if something went wrong.
+    pub note: Option<String>,
+    /// What another round needs, when something is missing.
+    pub unfinished: Option<Arc<Unfinished>>,
     pub drive: Drive,
     pub report: Option<FormatReport>,
-    pub format: Option<&'static Format>,
+}
+
+/// A backup with gaps, and everything read for it so far.
+pub struct Unfinished {
+    rescue: Rescue,
+    files: Vec<PathBuf>,
+    save: Save,
+    patience: Duration,
+    pub name: String,
 }
 
 pub fn output_files(folder: &Path, name: &str, save: Save, f: Option<&Format>) -> Vec<PathBuf> {
@@ -96,18 +116,59 @@ pub fn backup(ctx: &Ctx, j: BackupJob) -> Res<Backup> {
     let (cyls, heads) = layout.map_or((drive.tracks, 2), |l| (l.cyls, l.format.heads));
     ctx.map(cyls, heads);
     ctx.stage("Copying the disk");
-    let path = |p: &PathBuf| p.to_string_lossy().into_owned();
-    let text = match (&layout, j.save) {
-        (Some(l), Save::Image) => ctx.gw(&plan::read_image(l, &drive, j.overwrite, &path(&files[0])))?,
-        (l, _) => ctx.gw(&plan::read_flux(l.as_ref(), &drive, j.revs, j.overwrite, &path(&files[0])))?,
+    let tmp = Scratch::new()?;
+    let Some(l) = layout else {
+        let flux = tmp.0.join("disk.scp");
+        ctx.gw(&plan::read_flux(None, &drive, j.revs, true, &flux.to_string_lossy()))?;
+        let files = publish(&[(flux, files[0].clone())], j.overwrite)?;
+        return Ok(Backup { files, found: None, recovered: 0, gaps: vec![], note: None, unfinished: None, drive, report });
     };
-    let found = text.lines().filter_map(gw::parse_found).next_back();
-    if let (Some(l), Save::Both) = (&layout, j.save) {
-        ctx.stage("Making the image");
-        ctx.gw(&plan::convert(l, j.overwrite, &path(&files[0]), &path(&files[1])))?;
+    let rescue = Rescue::first_read(ctx, l, drive, j.revs, &tmp.0)?;
+    let u = Unfinished { rescue, files, save: j.save, patience: j.patience, name: j.name };
+    complete(ctx, u, &tmp, j.overwrite, report)
+}
+
+/// Another round on a disk that still had gaps, adding to what was read before.
+pub fn resume(ctx: &Ctx, u: &Unfinished) -> Res<Backup> {
+    let tmp = Scratch::new()?;
+    u.rescue.check_same_disk(ctx, &tmp.0)?;
+    let u = Unfinished { rescue: u.rescue.clone(), files: u.files.clone(), name: u.name.clone(), ..*u };
+    complete(ctx, u, &tmp, true, None)
+}
+
+fn complete(ctx: &Ctx, mut u: Unfinished, tmp: &Scratch, overwrite: bool, report: Option<FormatReport>) -> Res<Backup> {
+    let ext = u.rescue.layout.format.ext;
+    let (flux, image) = (tmp.0.join("disk.scp"), tmp.0.join(format!("disk.{ext}")));
+    let Finished { total, gaps, recovered, note } =
+        if u.save == Save::Flux && u.rescue.clean() { u.rescue.save_first(&flux)? } else { u.rescue.run(ctx, &tmp.0, u.patience, &flux, &image)? };
+    let made: Vec<_> = u.files.iter().map(|f| (if f.extension().is_some_and(|e| e == "scp") { flux.clone() } else { image.clone() }, f.clone())).collect();
+    let files = publish(&made, overwrite)?;
+    let lost: u32 = gaps.iter().map(|g| g.2).sum();
+    let drive = u.rescue.drive.clone();
+    Ok(Backup { files, found: (total > 0).then_some((total - lost, total)), recovered, unfinished: (lost > 0).then(|| Arc::new(u)), gaps, note, drive, report })
+}
+
+/// Moves finished files into place. Until all of them are copied, older ones stay as they were.
+fn publish(files: &[(PathBuf, PathBuf)], overwrite: bool) -> Result<Vec<(PathBuf, u64)>, String> {
+    let part = |to: &Path| to.with_file_name(format!(".{}.part", to.file_name().unwrap_or_default().to_string_lossy()));
+    let clean = |e: String| {
+        for (_, to) in files {
+            let _ = std::fs::remove_file(part(to));
+        }
+        e
+    };
+    for (from, to) in files {
+        if !overwrite && to.exists() {
+            return Err(clean(format!("\"{}\" already exists. Choose another name, or delete it first.", to.file_name().unwrap_or_default().to_string_lossy())));
+        }
+        std::fs::copy(from, part(to)).map_err(|e| clean(format!("Could not save {}: {e}", to.display())))?;
     }
-    let files = files.into_iter().map(|f| std::fs::metadata(&f).map(|m| (f.clone(), m.len())).map_err(|_| format!("{} was not created.", f.display()))).collect::<Result<_, _>>()?;
-    Ok(Backup { files, found, drive, report, format })
+    let mut done = vec![];
+    for (_, to) in files {
+        std::fs::rename(part(to), to).map_err(|e| clean(format!("Could not save {}: {e}", to.display())))?;
+        done.push((to.clone(), std::fs::metadata(to).map_or(0, |m| m.len())));
+    }
+    Ok(done)
 }
 
 pub struct Written {

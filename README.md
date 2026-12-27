@@ -71,7 +71,25 @@ If the disk matters, write protect it before you start. Slide the tab open on a 
 | **Flux only** | An exact copy of the disk's signal (`.scp`) | Copy-protected, damaged or unknown disks |
 | **Image only** | The disk's sectors, such as `.img`, `.adf` or `.d64` | Everyday use in emulators |
 
-When it finishes, **Perfect copy** means every sector read correctly. **Saved, with gaps** lists the tracks that had problems. **Next disk** clears the way for another one and counts the name up, so "Disk 1 of 4" becomes "Disk 2 of 4".
+When it finishes, **Perfect copy** means every sector read correctly. **Next disk** clears the way for another one and counts the name up, so "Disk 1 of 4" becomes "Disk 2 of 4".
+
+#### Damaged disks
+
+If some sectors can't be read, GUIWeazle reads those tracks again by itself for up to 5 minutes. It moves the head in from both directions, and on a 40-track disk in an 80-track drive it also tries half a track to the side. Every good piece is joined into the same files:
+
+- The flux file gets the turns of the disk that hold the recovered sectors. They are real reads, with nothing filled in or guessed. The file grows if a track needs more turns than the others.
+- The image is made from that flux file, so both have the same sectors.
+- The finished files are checked again before the result is shown.
+
+**Finish now** saves what has been recovered so far. **Stop** ends without saving.
+
+| Result | Meaning |
+|---|---|
+| **Perfect copy** | Every sector read correctly the first time |
+| **Fully recovered** | Some sectors needed more reads, and the files are complete |
+| **Saved, with gaps** | Some sectors are still missing. The tracks are listed |
+
+After **Saved, with gaps**, try cleaning the disk or the drive heads, put the same disk back in, and click **Try to recover more**. New reads are added to what was already recovered. This is possible until you start another backup, click **Next disk**, or quit.
 
 ### Write a disk
 
@@ -148,7 +166,8 @@ If a disk is being read or written when you install an update, the app waits for
 | **No drive answered** | Check the ribbon cable and drive power. Under **Set the drive myself**, try another position |
 | **This disk looks blank or unformatted** | Check that the disk is the right way up, then try cleaning the drive heads |
 | **The format wasn't recognised** | Click **Save flux anyway**, or choose the format yourself |
-| **Saved, with gaps** | Clean the drive heads and try again. Keep the flux file, because it may be possible to recover more from it later |
+| **Saved, with gaps** | Clean the disk or the drive heads, then click **Try to recover more** |
+| **This looks like a different disk** | Put the damaged disk back in. Nothing was changed |
 | **Not connected, with more than one Greaseweazle** | Enter the port under **Settings > Device port** |
 
 The console in Advanced mode has the full `gw` output from the last job, including jobs started in Standard mode.
@@ -221,8 +240,9 @@ The app isn't sandboxed, because it has to start `gw` and reach the USB port. It
 | `src/task.rs` | Runs jobs in the background, with cancelling |
 | `src/plan.rs` | Builds `gw` commands and describes every Advanced option |
 | `src/flow.rs` | The Standard mode backup and write jobs |
+| `src/rescue.rs` | Recovers damaged disks and joins the good reads |
 | `src/detect.rs` | Drive and format detection |
-| `src/scp.rs` | Reads flux files and decodes sectors |
+| `src/scp.rs`, `src/scp_raw.rs` | Read flux files, decode sectors, and write joined flux |
 | `src/formats/` | Format names, layouts and detection signatures |
 | `src/install.rs` | Installs the private copy of `gw` |
 | `src/update.rs` | App updates |

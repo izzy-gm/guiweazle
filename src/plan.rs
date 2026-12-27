@@ -51,27 +51,14 @@ pub fn read_flux(l: Option<&Layout>, drive: &Drive, revs: u32, overwrite: bool, 
         Some(l) => {
             a.push("--raw".into());
             a.push(format!("--format={}", l.format.id));
-            a.push("--retries=3".into());
-            a.push("--seek-retries=1".into());
+            // Damaged tracks are read again afterwards, see rescue.rs. gw's own retries
+            // report sectors that its SCP files don't keep.
+            a.push("--retries=0".into());
             a.push(format!("--tracks={}", l.tracks()));
         }
         // Unknown disk: keep everything the drive can reach.
         None => a.push(format!("--tracks={}", tracks(drive.tracks + u32::from(drive.tracks == 80), 2, 1))),
     }
-    a.push(out.into());
-    a
-}
-
-pub fn read_image(l: &Layout, drive: &Drive, overwrite: bool, out: &str) -> Vec<String> {
-    let mut a = args(["read"]);
-    if !overwrite {
-        a.push("--no-clobber".into());
-    }
-    a.push(format!("--drive={}", drive.unit));
-    a.push(format!("--format={}", l.format.id));
-    a.push("--retries=3".into());
-    a.push("--seek-retries=1".into());
-    a.push(format!("--tracks={}", l.tracks()));
     a.push(out.into());
     a
 }
@@ -86,6 +73,31 @@ pub fn convert(l: &Layout, overwrite: bool, input: &str, out: &str) -> Vec<Strin
     a.push(input.into());
     a.push(out.into());
     a
+}
+
+fn some(cyls: &[u32], heads: &[u32]) -> String {
+    let list = |v: &[u32]| v.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    format!("--tracks=c={}:h={}", list(cyls), list(heads))
+}
+
+pub fn seek(drive: &Drive, cyl: u32) -> Vec<String> {
+    vec!["seek".into(), format!("--drive={}", drive.unit), cyl.to_string()]
+}
+
+/// Another read of a few tracks. `beside` shifts the head one step on a double-stepped disk.
+pub fn reread(l: &Layout, drive: &Drive, revs: u32, cyls: &[u32], heads: &[u32], beside: bool, out: &str) -> Vec<String> {
+    let mut t = some(cyls, heads);
+    if l.step > 1 {
+        t += &format!(":step={}", l.step);
+    }
+    if beside {
+        t += ":h0.off=+1:h1.off=+1";
+    }
+    vec!["read".into(), format!("--drive={}", drive.unit), format!("--revs={revs}"), "--raw".into(), format!("--format={}", l.format.id), "--retries=0".into(), t, out.into()]
+}
+
+pub fn convert_some(l: &Layout, cyls: &[u32], heads: &[u32], input: &str, out: &str) -> Vec<String> {
+    vec!["convert".into(), format!("--format={}", l.format.id), some(cyls, heads), input.into(), out.into()]
 }
 
 pub fn write(l: Option<&Layout>, drive: &Drive, input: &str) -> Vec<String> {
@@ -472,7 +484,7 @@ mod tests {
         let f = find("ibm.360").unwrap();
         let l = Layout::new(f, &five_inch_hd());
         let a = read_flux(Some(&l), &five_inch_hd(), 3, false, "x.scp").join(" ");
-        assert_eq!(a, "read --no-clobber --drive=A --revs=3 --raw --format=ibm.360 --retries=3 --seek-retries=1 --tracks=c=0-39:h=0-1:step=2 x.scp");
+        assert_eq!(a, "read --no-clobber --drive=A --revs=3 --raw --format=ibm.360 --retries=0 --tracks=c=0-39:h=0-1:step=2 x.scp");
     }
 
     #[test]

@@ -3,12 +3,14 @@ use super::theme::{semi, Palette};
 use super::widgets::{card, dim, disk_side, format_picker, legend, primary, segments, size, strong};
 use super::{App, Confirmed, Dialog, Done, Outcome, ToolState};
 use crate::detect::{Confidence, FormatReport};
-use crate::flow::{self, BackupJob};
+use crate::flow::{self, BackupJob, Unfinished};
 use crate::formats::{self, Media};
 use crate::plan::Layout;
+use crate::rescue::PATIENCE;
 use crate::settings::{Save, Settings};
 use egui::{vec2, RichText, Ui};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub struct State {
     writing: bool,
@@ -19,6 +21,8 @@ pub struct State {
     folder: PathBuf,
     input: Option<PathBuf>,
     input_format: String,
+    /// A damaged disk that can still get another round.
+    pub(super) unfinished: Option<Arc<Unfinished>>,
 }
 
 impl State {
@@ -33,6 +37,7 @@ impl State {
             folder: s.folder.clone().unwrap_or_else(|| home.join("Documents").join("Floppy Backups")),
             input: None,
             input_format: String::new(),
+            unfinished: None,
         }
     }
 
@@ -249,9 +254,16 @@ impl App {
             folder: self.std.folder.clone(),
             name: flow::clean_name(&self.std.name),
             overwrite,
+            patience: PATIENCE,
         };
+        self.std.unfinished = None;
         self.std.unknown_ok = false;
         self.start(ctx, "Backing up the disk", move |c| Ok(Done::Backup(flow::backup(c, job)?)));
+    }
+
+    fn resume(&mut self, ctx: &egui::Context) {
+        let Some(u) = self.std.unfinished.clone() else { return };
+        self.start(ctx, "Recovering the disk", move |c| Ok(Done::Backup(flow::resume(c, &u)?)));
     }
 
     fn write_cards(&mut self, ui: &mut Ui) {
@@ -330,41 +342,72 @@ impl App {
                 ui.spinner();
                 ui.label(&self.stage);
             });
-            if self.map.count() > 0 {
+            if self.map.count() > 0 && self.map.progress() < 1.0 {
                 ui.add(egui::ProgressBar::new(self.map.progress()).show_percentage().fill(p.accent));
             }
-            let stopping = self.task.as_ref().is_some_and(|t| t.cancelling());
-            if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Stop" })).clicked() {
-                self.task.iter().for_each(crate::task::Task::cancel);
+            let Some(t) = &self.task else { return };
+            let (stopping, finishing) = (t.cancelling(), t.finishing());
+            if t.can_finish() {
+                ui.label("Some of this disk is hard to read. GUIWeazle is reading those tracks again and keeping every good piece. This takes up to 5 minutes.");
             }
+            ui.horizontal(|ui| {
+                if t.can_finish() {
+                    let b = egui::Button::new(if finishing { "Finishing…" } else { "Finish now" });
+                    if ui.add_enabled(!stopping && !finishing, b).on_hover_text("Save what has been recovered so far").clicked() {
+                        t.finish();
+                    }
+                }
+                let b = egui::Button::new(if stopping { "Stopping…" } else { "Stop" });
+                if ui.add_enabled(!stopping, b).on_hover_text("Stop without saving").clicked() {
+                    t.cancel();
+                }
+            });
             return;
         }
         let (mut next, mut reveal, mut flux_only, mut again) = (false, None, false, false);
+        let more = self.std.unfinished.as_ref().map(|u| format!("Recover more of \"{}\"", u.name));
         egui::ScrollArea::vertical().id_salt("result").show(ui, |ui| match &self.outcome {
             Outcome::None => {
                 dim(ui, "Each ring is one track. They fill in as the disk is read.");
             }
             Outcome::Backup(b) => {
                 let (c, title, text) = match b.found {
+                    Some((g, t)) if g == t && b.recovered > 0 => {
+                        (p.good, "Fully recovered", format!("{} at first. More reads recovered everything, and the files have all {t} sectors.", unreadable(b.recovered)))
+                    }
                     Some((g, t)) if g == t => (p.good, "Perfect copy", format!("All {t} sectors read correctly.")),
                     Some((g, t)) => {
-                        let list: Vec<_> = self.map.problems().iter().take(8).map(|(c, h)| format!("{c}/{h}")).collect();
-                        (p.partial, "Saved, with gaps", format!("{g} of {t} sectors read correctly. Problem tracks (track/side): {}. Cleaning the drive heads and trying again often helps.", list.join(", ")))
+                        let extra = if b.recovered > 0 { format!(" More reads recovered {} of them.", b.recovered) } else { String::new() };
+                        let first = unreadable(t - g + b.recovered);
+                        (p.partial, "Saved, with gaps", format!("{first} at first.{extra} The files have {g} of {t} sectors."))
                     }
                     None => (p.done, "Flux saved", "The signal was copied. Without a format, GUIWeazle can't check it for errors.".to_string()),
                 };
                 ui.label(strong(title).size(17.0).color(c));
                 ui.label(text);
-                for (f, n) in &b.files {
-                    dim(ui, format!("{} ({})", f.file_name().unwrap_or_default().to_string_lossy(), size(*n)));
+                if !b.gaps.is_empty() {
+                    let list: Vec<_> = b.gaps.iter().take(8).map(|(c, h, n)| format!("track {c} side {h} ({n})")).collect();
+                    let rest = b.gaps.len().saturating_sub(8);
+                    let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+                    ui.label(format!("Still missing: {}{rest}.", list.join(", ")));
+                }
+                if let Some(e) = &b.note {
+                    ui.label(format!("Recovery ended early: {e}"));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    next = primary(ui, "Next disk", 14.0, true).clicked();
+                    again = b.unfinished.is_some() && primary(ui, "Try to recover more", 14.0, true).clicked();
+                    let done = b.unfinished.is_none();
+                    next = if done { primary(ui, "Next disk", 14.0, true).clicked() } else { ui.button("Next disk").clicked() };
                     if ui.button("Show files").clicked() {
                         reveal = b.files.first().map(|f| f.0.clone());
                     }
-                    again = b.found.is_some_and(|(g, t)| g < t) && ui.button("Try again").clicked();
                 });
+                if !b.gaps.is_empty() {
+                    ui.label("Cleaning the disk or the drive heads often helps. Put the same disk back in, and new reads add to this copy.");
+                }
+                for (f, n) in &b.files {
+                    dim(ui, format!("{} ({})", f.file_name().unwrap_or_default().to_string_lossy(), size(*n)));
+                }
             }
             Outcome::Written(w) => {
                 ui.label(strong("Disk written").size(17.0).color(if w.verified { p.good } else { p.done }));
@@ -381,6 +424,9 @@ impl App {
                 }
             }
         });
+        if let Some(t) = more.filter(|_| !matches!(self.outcome, Outcome::Backup(_))) {
+            again = ui.button(t).clicked();
+        }
         if next {
             self.std.name = flow::next_name(&self.std.name);
             // A detected format belongs to the last disk; one picked by hand is kept.
@@ -388,13 +434,14 @@ impl App {
                 self.std.format.clear();
             }
             self.outcome = Outcome::None;
+            self.std.unfinished = None;
             self.map.reset(self.s.drive.tracks, 2);
         }
         if let Some(f) = reveal {
             show_in_files(&f);
         }
         if again {
-            self.ask_backup(&ctx);
+            self.resume(&ctx);
         }
         if flux_only {
             if flow::clean_name(&self.std.name).is_empty() {
@@ -405,6 +452,10 @@ impl App {
             }
         }
     }
+}
+
+fn unreadable(n: u32) -> String {
+    if n == 1 { "1 sector couldn't be read".into() } else { format!("{n} sectors couldn't be read") }
 }
 
 fn show_in_files(f: &std::path::Path) {

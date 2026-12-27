@@ -4,6 +4,7 @@ pub mod formats;
 pub mod gw;
 pub mod install;
 pub mod plan;
+pub mod rescue;
 pub mod scp;
 pub mod settings;
 pub mod task;

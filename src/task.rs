@@ -38,13 +38,22 @@ pub struct Ctx {
     pub device: String,
     tx: Sender<Event>,
     cancel: Arc<AtomicBool>,
+    finish: Arc<Finish>,
     wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Lets the user end a long job early and keep its results.
+#[derive(Default)]
+struct Finish {
+    allowed: AtomicBool,
+    asked: AtomicBool,
 }
 
 pub struct Task<T> {
     pub rx: Receiver<Event>,
     pub started: Instant,
     cancel: Arc<AtomicBool>,
+    finish: Arc<Finish>,
     result: Arc<Mutex<Option<Res<T>>>>,
 }
 
@@ -52,8 +61,9 @@ impl<T: Send + 'static> Task<T> {
     pub fn spawn(gw: PathBuf, device: String, wake: impl Fn() + Send + Sync + 'static, f: impl FnOnce(&Ctx) -> Res<T> + Send + 'static) -> Self {
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
+        let finish = Arc::new(Finish::default());
         let result = Arc::new(Mutex::new(None));
-        let ctx = Ctx { gw, device, tx, cancel: cancel.clone(), wake: Arc::new(wake) };
+        let ctx = Ctx { gw, device, tx, cancel: cancel.clone(), finish: finish.clone(), wake: Arc::new(wake) };
         let slot = result.clone();
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&ctx)))
@@ -63,13 +73,23 @@ impl<T: Send + 'static> Task<T> {
             }
             (ctx.wake)();
         });
-        Task { rx, started: Instant::now(), cancel, result }
+        Task { rx, started: Instant::now(), cancel, finish, result }
     }
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
     pub fn cancelling(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+    /// True while "Finish now" makes sense.
+    pub fn can_finish(&self) -> bool {
+        self.finish.allowed.load(Ordering::Relaxed)
+    }
+    pub fn finish(&self) {
+        self.finish.asked.store(true, Ordering::Relaxed);
+    }
+    pub fn finishing(&self) -> bool {
+        self.finish.asked.load(Ordering::Relaxed)
     }
     pub fn finished(&self) -> Option<Res<T>> {
         self.result.lock().ok()?.take()
@@ -107,9 +127,28 @@ impl Ctx {
         self.send(Event::Line(s.into()));
     }
 
+    pub fn track(&self, t: TrackLine) {
+        self.send(Event::Track(t));
+    }
+    pub fn allow_finish(&self, on: bool) {
+        self.finish.allowed.store(on, Ordering::Relaxed);
+        (self.wake)();
+    }
+    pub fn finish_asked(&self) -> bool {
+        self.finish.asked.load(Ordering::Relaxed)
+    }
+
     /// Runs `gw` and returns everything it printed. Device errors become `Stop::Failed`.
     pub fn gw(&self, args: &[String]) -> Res<String> {
-        let text = self.gw_raw(args)?;
+        Self::checked(self.gw_raw(args)?)
+    }
+
+    /// The same, leaving the disk map alone.
+    pub fn gw_quiet(&self, args: &[String]) -> Res<String> {
+        Self::checked(self.gw_with(args, false)?)
+    }
+
+    fn checked(text: (String, bool)) -> Res<String> {
         match gw::failure(&text.0) {
             Some(m) => Err(Stop::Failed(gw::explain(&m))),
             None if !text.1 => Err(Stop::Failed("gw stopped unexpectedly. See the console for details.".into())),
@@ -118,6 +157,10 @@ impl Ctx {
     }
 
     pub fn gw_raw(&self, args: &[String]) -> Res<(String, bool)> {
+        self.gw_with(args, true)
+    }
+
+    fn gw_with(&self, args: &[String], map: bool) -> Res<(String, bool)> {
         let mut args = args.to_vec();
         // Every command that talks to hardware accepts --device; convert doesn't need it.
         if !self.device.is_empty() && args.first().is_some_and(|a| a != "convert") && !args.iter().any(|a| a.starts_with("--device")) {
@@ -127,11 +170,15 @@ impl Ctx {
         self.send(Event::Command(shell_line("gw", &args)));
         let mut c = gw::quiet(Command::new(&self.gw));
         c.args(&args);
-        self.run(c)
+        self.run_with(c, map)
     }
 
     /// Runs any program with live output and cancellation.
-    pub fn run(&self, mut c: Command) -> Res<(String, bool)> {
+    pub fn run(&self, c: Command) -> Res<(String, bool)> {
+        self.run_with(c, true)
+    }
+
+    fn run_with(&self, mut c: Command, map: bool) -> Res<(String, bool)> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Stop::Cancelled);
         }
@@ -152,7 +199,7 @@ impl Ctx {
         let mut text = String::new();
         let mut asked: Option<Instant> = None;
         let mut take = |l: String| {
-            if let Some(t) = gw::parse_track(&l) {
+            if let Some(t) = gw::parse_track(&l).filter(|_| map) {
                 self.send(Event::Track(t));
             }
             text.push_str(&l);
