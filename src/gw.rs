@@ -234,7 +234,7 @@ pub fn explain(msg: &str) -> String {
     let hint = if m.contains("cannot find the greaseweazle") || m.contains("could not open port") {
         "The Greaseweazle isn't answering. Check the USB cable, and close any other floppy program that may be using it."
     } else if m.contains("no index") {
-        "The drive didn't see a spinning disk. Check that a disk is in, the lever or door is closed, and the drive has power. If you turned a disk over to read its other side, take it out and put it back with the label up. Many drives can't read a disk that way and may keep spinning, and GUIWeazle can read the other side from below."
+        "The drive didn't see a spinning disk. Check that a disk is in, the lever or door is closed, and the drive has power. If you turned a disk over to read its other side, take it out and put it back with the label up. Many drives can't read a disk that way and may keep spinning, and GUIWeazle can read the other side without turning it."
     } else if m.contains("track 0 not found") {
         "No drive answered. Check the ribbon cable and drive power, or pick another drive position."
     } else if m.contains("write protected") {

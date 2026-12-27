@@ -24,7 +24,7 @@ pub struct State {
     job: Job,
     pub format: String,
     pub report: Option<FormatReport>,
-    /// Back up the disk on the underside instead.
+    /// Back up the disk on the flip side instead.
     pub(super) under: bool,
     unknown_ok: bool,
     name: String,
@@ -65,7 +65,7 @@ impl State {
 
     fn layout(&self, s: &Settings) -> Option<Layout> {
         match self.report.as_ref().filter(|r| r.id == self.format) {
-            Some(r) if self.under => r.underside().or_else(|| r.layout()),
+            Some(r) if self.under => r.flipside().or_else(|| r.layout()),
             Some(r) => r.layout(),
             None => formats::find(&self.format).map(|f| Layout::new(f, &s.drive)),
         }
@@ -186,13 +186,13 @@ impl App {
                 };
                 ui.label(RichText::new(format!("{t}: {}", formats::label(r.id))).family(semi()).color(c));
                 dim(ui, &r.why);
-                if let Some(l) = r.underside() {
+                if let Some(l) = r.flipside() {
                     ui.horizontal(|ui| {
                         ui.label("Each side is a separate disk. Back up");
                         segments(ui, &mut self.std.under, &[(false, "Side A"), (true, "Side B")]);
                     });
                     if self.std.under {
-                        dim(ui, format!("Leave the disk label up: side B is read from below. Tracks 1 to {} are out of this drive's reach there.", l.first()));
+                        dim(ui, format!("Leave the disk label up: side B is read by the drive's upper head. Tracks 1 to {} are out of this drive's reach there.", l.first()));
                     }
                 }
                 if !r.alternatives.is_empty() {
@@ -515,7 +515,7 @@ impl App {
                         (p.good, "Fully recovered", format!("{} at first. More reads recovered everything, and the files have all {t} sectors.", unreadable(b.recovered)))
                     }
                     Some((g, t)) if g == t && b.unreachable > 0 => {
-                        (p.partial, "Saved, but not complete", format!("All {t} sectors within reach read correctly. Tracks 1 to {} are missing, because this drive's lower head can't get that far out.", b.unreachable))
+                        (p.partial, "Saved, but not complete", format!("All {t} sectors within reach read correctly. Tracks 1 to {} are missing, because this drive's upper head can't get that far out.", b.unreachable))
                     }
                     Some((g, t)) if g == t && !b.odd.is_empty() => (p.good, "Good copy", format!("All {t} normal sectors read correctly.")),
                     Some((g, t)) if g == t => (p.good, "Perfect copy", format!("All {t} sectors read correctly.")),
@@ -536,7 +536,7 @@ impl App {
                     ui.label(format!("Recovery ended early: {e}"));
                 }
                 if b.unreachable > 0 && !b.gaps.is_empty() {
-                    ui.label(format!("Tracks 1 to {} are missing, because this drive's lower head can't get that far out.", b.unreachable));
+                    ui.label(format!("Tracks 1 to {} are missing, because this drive's upper head can't get that far out.", b.unreachable));
                 }
                 ui.horizontal_wrapped(|ui| {
                     // Goes by the finished backup, since the side can be switched afterwards.

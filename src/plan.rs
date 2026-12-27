@@ -28,7 +28,7 @@ pub struct Layout {
     pub format: &'static Format,
     pub step: u32,
     pub cyls: u32,
-    /// Reads the underside of a disk that is meant to be turned over, with the head this many
+    /// Reads the flip side of a disk that is meant to be turned over, with the head this many
     /// steps from where the track would be on the upper side. Everything runs backwards there.
     pub under: Option<i32>,
 }
@@ -44,7 +44,7 @@ impl Layout {
     pub fn heads(&self) -> u32 {
         if self.under.is_some() { 1 } else { self.format.heads }
     }
-    /// The underside's head sits further in, so the outermost tracks are out of its reach.
+    /// The flip side's head sits further in, so the outermost tracks are out of its reach.
     pub fn first(&self) -> u32 {
         self.under.map_or(0, |o| (-o).max(0) as u32).div_ceil(self.step.max(1))
     }
@@ -506,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn underside_tracks() {
+    fn flipside_tracks() {
         let d = Drive { media: Media::Five, tracks: 80, known: true, ..Default::default() };
         let l = Layout { under: Some(-8), ..Layout::new(crate::formats::find("commodore.1541").unwrap(), &d) };
         assert_eq!((l.first(), l.position(4), l.position(34)), (4, 0, 60));

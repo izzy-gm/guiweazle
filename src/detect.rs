@@ -78,7 +78,7 @@ pub struct FormatReport {
     pub why: String,
     /// Other formats with the same layout on disk.
     pub alternatives: Vec<&'static str>,
-    /// Set when the underside is a disk of its own, meant to be turned over. See `Layout::under`.
+    /// Set when the flip side is a disk of its own, meant to be turned over. See `Layout::under`.
     pub under: Option<i32>,
 }
 
@@ -86,8 +86,8 @@ impl FormatReport {
     pub fn layout(&self) -> Option<plan::Layout> {
         formats::find(self.id).map(|format| plan::Layout { format, step: self.step, cyls: self.cyls, under: None })
     }
-    /// The disk on the underside.
-    pub fn underside(&self) -> Option<plan::Layout> {
+    /// The disk on the flip side.
+    pub fn flipside(&self) -> Option<plan::Layout> {
         self.under.and_then(|o| Some(plan::Layout { under: Some(o), ..self.layout()? }))
     }
 }
@@ -226,7 +226,7 @@ fn commodore(scp: &Scp) -> Option<Analysis> {
     if second >= 2 {
         id = "commodore.1571";
     } else {
-        // Most tracks have to agree on how far the lower head is from the upper one.
+        // Most tracks have to agree on how far the second head is from the first.
         let mut offsets = std::collections::BTreeMap::new();
         for (c, h) in read(1, true) {
             *offsets.entry(c as i32 - i32::from(h.track - 1) * step as i32).or_insert(0) += 1;

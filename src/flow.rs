@@ -54,7 +54,7 @@ pub struct Backup {
     pub gaps: Vec<(u32, u32, u32)>,
     /// Tracks recorded in some other way, often for copy protection.
     pub odd: Vec<(u32, u32)>,
-    /// Tracks the drive couldn't reach at the start of the disk, when reading the underside.
+    /// Tracks the drive couldn't reach at the start of the disk, when reading the flip side.
     pub unreachable: u32,
     /// Why recovery ended early, if something went wrong.
     pub note: Option<String>,

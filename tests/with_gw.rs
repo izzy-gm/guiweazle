@@ -580,7 +580,7 @@ fn reads_both_disks_of_a_flippy() {
     let x = run(&fake(), move |c| backup(c, j)).ok().unwrap();
     assert_eq!((x.found, x.unreachable), (Some((683, 683)), 0));
     assert!(std::fs::read(&x.files[1].0).unwrap()[..a.len()] == a);
-    let j = job(r.underside(), "B");
+    let j = job(r.flipside(), "B");
     let x = run(&fake(), move |c| backup(c, j)).ok().unwrap();
     assert_eq!((x.found, x.unreachable), (Some((599, 599)), 4));
     assert!(std::fs::read(&x.files[1].0).unwrap()[84 * 256..b.len()] == b[84 * 256..]);

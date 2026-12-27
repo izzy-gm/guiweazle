@@ -165,7 +165,7 @@ impl Track {
     }
 
     /// Commodore sector headers, which name their own track. `reversed` plays the track
-    /// backwards, as on the underside of a disk that was turned over.
+    /// backwards, as on the flip side of a disk that was turned over.
     pub fn commodore(&self, reversed: bool) -> Option<Cbm> {
         let turn = *self.rev_ns.first()? as f64 / 200e6;
         let back;

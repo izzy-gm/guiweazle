@@ -9,7 +9,7 @@ pub struct DiskMap {
     pub heads: u32,
     cells: Vec<Option<TrackLine>>,
     pub current: Option<(u32, u32)>,
-    /// Set for a disk on the underside: its first track within reach. It shows as the lower side.
+    /// Set for a disk on the flip side: its first track within reach. It shows as the lower side.
     pub under: Option<u32>,
 }
 

@@ -75,9 +75,9 @@ When it finishes, **Perfect copy** means every sector read correctly. **Next dis
 
 #### Disks with a separate disk on each side
 
-Many Commodore 64 disks were made for drives with one head: you turn the disk over to use the other side. GUIWeazle recognises these "flippy" disks and lets you choose **Side A** or **Side B**. **Leave the label up for both.** Side B is read from below, and played backwards.
+Many Commodore 64 disks were made for drives with one head: you turn the disk over to use the other side. GUIWeazle recognises these "flippy" disks and lets you choose **Side A** or **Side B**. **Leave the label up for both.** Side B is read by the drive's upper head, and played backwards.
 
-The lower head of a normal drive sits four tracks further in, so tracks 1 to 4 of side B are out of its reach, and the result says so. Turning the disk over doesn't usually help: most drives need to see the disk's index hole, which is then in the wrong place. A drive modified for flippy disks can read all of side B, with the label down or from below, using Advanced mode.
+The upper head of a normal drive sits four tracks further in, so tracks 1 to 4 of side B are out of its reach, and the result says so. Turning the disk over doesn't usually help: most drives need to see the disk's index hole, which is then in the wrong place. A drive modified for flippy disks can read all of side B, with the label up or down, using Advanced mode.
 
 #### Copy protection
 

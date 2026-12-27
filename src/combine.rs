@@ -239,7 +239,7 @@ pub fn combine(ctx: &Ctx, j: &CombineJob) -> Res<Combined> {
     let mut rescue = Rescue::of_copies(l, copies.into_iter().map(|c| (c.flux, c.good)).collect());
     let held = rescue.finish(ctx, &tmp.0, &flux, &image)?;
     let mut f = rescue.result(&held);
-    // Tracks that none of the files has at all, such as the underside's first ones.
+    // Tracks that none of the files has at all, such as the flip side's first ones.
     let absent: Vec<_> = (0..l.cyls).flat_map(|c| (0..l.format.heads).map(move |h| (c, h))).filter(|t| !held.contains_key(t)).collect();
     let should = if l.format.id == "commodore.1541" && l.cyls == 35 { 683 } else { l.format.sectors };
     if !absent.is_empty() && should > f.total {

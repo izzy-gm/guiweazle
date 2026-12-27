@@ -10,7 +10,7 @@ and data are genuine. Configure it with environment variables:
   FAKE_RPM      drive speed, 300 or 360
   FAKE_TRACKS   tracks the drive can reach, 40 or 80
   FAKE_UNIT     which drive position answers (default A)
-  FAKE_UNDER    SCP file for the underside, a disk of its own that is meant to be turned over
+  FAKE_UNDER    SCP file for the flip side, a disk of its own that is meant to be turned over
   FAKE_SLOW     seconds to wait per track line
   FAKE_DAMAGE   weak spots, such as "5.0@3=0.8;7.1=1": track 5 side 0 loses its fourth
                 ninth in 80% of turns, and track 7 side 1 never reads anywhere
@@ -82,7 +82,7 @@ def physical(out, want, shift=0):
         o = offs[i] if (at % STEP == 0 or beside) and i < 168 else 0
         weak = [w[1:] for w in WEAK if w[0] == (at // STEP, head) and not beside]
         d = top
-        # The lower head is four tracks further in, and sees that disk running backwards.
+        # The upper head is four tracks further in, and sees that disk running backwards.
         if under and head:
             c = (at + 8) // STEP
             d, o = under, under_offs[c * 2] if 0 <= at and (at + 8) % STEP == 0 and c < 84 else 0

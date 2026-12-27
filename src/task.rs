@@ -13,7 +13,7 @@ pub enum Event {
     Stage(String),
     /// Clears the disk map; the numbers are the expected cylinders and heads.
     Map(u32, u32),
-    /// The same for a disk on the underside, with its first track within reach.
+    /// The same for a disk on the flip side, with its first track within reach.
     MapUnder(u32, u32),
     Command(String),
     Line(String),

@@ -2,6 +2,12 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-26
+
+### Fixed
+
+- The text about side B of flippy disks named the wrong head. Side B is read by the drive's upper head, not from below. Nothing changes in how disks are read
+
 ## [0.5.1] - 2026-12-26
 
 ### Added
@@ -23,7 +29,7 @@ Notable changes to GUIWeazle are listed here, newest first. The layout follows [
 - **Combine copies** in Standard mode. If you have the same disk more than once and each one is damaged, choose a flux file from each and GUIWeazle joins the good parts into one flux file and image. No Greaseweazle is needed
 - The copies are compared first. Different disks are refused, and small differences, such as saved scores, are listed
 - Commodore disks are recognised by their own sector headers instead of by trial. A Commodore 64 disk is no longer confused with a Commodore 128 / 1571 one
-- "Flippy" disks, which hold a separate disk on each side for one-headed drives, are recognised. Choose **Side A** or **Side B**. Side B is read from below, so the disk stays in with its label up
+- "Flippy" disks, which hold a separate disk on each side for one-headed drives, are recognised. Choose **Side A** or **Side B**. Side B is read by the drive's upper head, so the disk stays in with its label up
 - Tracks recorded in an unusual way, as some copy protection is, are reported as such instead of as damage, and no time is spent trying to recover them
 
 ### Changed
