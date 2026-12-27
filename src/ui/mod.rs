@@ -9,6 +9,7 @@ use crate::gw::{self, Info, Tool};
 use crate::install;
 use crate::settings::{Drive, Look, Settings};
 use crate::task::{Ctx, Event, Res, Stop, Task};
+use crate::update::{self, Updater};
 use egui::{Align, Layout, RichText, Ui};
 use std::path::PathBuf;
 use theme::Palette;
@@ -69,6 +70,7 @@ pub struct App {
     outcome: Outcome,
     dialog: Option<Dialog>,
     about: bool,
+    updater: Option<Updater>,
     std: standard::State,
     adv: advanced::State,
 }
@@ -98,6 +100,7 @@ impl App {
             outcome: Outcome::None,
             dialog: None,
             about: false,
+            updater: Updater::start(),
             std: standard::State::new(&s),
             adv: advanced::State::default(),
             s,
@@ -250,6 +253,9 @@ impl App {
                 self.s.advanced = adv;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.updater.as_ref().is_some_and(Updater::waiting) {
+                    widgets::dim(ui, "Update will install when this job ends");
+                }
                 ui.menu_button("Settings", |ui| self.settings_menu(ui));
                 if matches!(self.tool, ToolState::Ready(_)) {
                     if ui.add_enabled(!self.busy(), egui::Button::new("Check again")).on_hover_text("Look for the Greaseweazle again after plugging it in").clicked() {
@@ -296,6 +302,20 @@ impl App {
         ui.separator();
         ui.label(strong("Device port"));
         ui.add(egui::TextEdit::singleline(&mut self.s.device).hint_text("Automatic").desired_width(280.0)).on_hover_text("Only needed with more than one Greaseweazle connected");
+        ui.separator();
+        ui.label(strong("Updates"));
+        if let Some(u) = &self.updater {
+            let mut on = u.automatic();
+            if ui.checkbox(&mut on, "Check for updates every day").changed() {
+                u.set_automatic(on);
+            }
+            if ui.button("Check for updates").clicked() {
+                u.check();
+                ui.close();
+            }
+        } else {
+            ui.hyperlink_to("See the latest version", update::RELEASES);
+        }
         ui.separator();
         if ui.button("About GUIWeazle").clicked() {
             self.about = true;
@@ -418,6 +438,9 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
+        if let Some(u) = &self.updater {
+            u.set_busy(self.task.is_some());
+        }
         ctx.set_theme(match self.s.look {
             Look::System => egui::ThemePreference::System,
             Look::Light => egui::ThemePreference::Light,

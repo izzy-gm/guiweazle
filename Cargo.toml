@@ -1,6 +1,6 @@
 [package]
 name = "guiweazle"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.95"
 description = "A friendly graphical front end for the Greaseweazle floppy tools (gw)"
@@ -28,6 +28,13 @@ serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# The same versions the interface library already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
 
 [dev-dependencies]
 tempfile = "3"

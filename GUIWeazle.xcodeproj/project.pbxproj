@@ -27,6 +27,7 @@
 		6A57EA000000000000000023 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000022 /* LICENSE */; };
 		6A57EA000000000000000025 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000024 /* NOTICE */; };
 		6A57EA000000000000000027 /* THIRD_PARTY_LICENSES.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6A57EA000000000000000026 /* THIRD_PARTY_LICENSES.txt */; };
+		6A57EA000000000000000042 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 6A57EA000000000000000041 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +52,17 @@
 		6A57EA000000000000000026 /* THIRD_PARTY_LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = THIRD_PARTY_LICENSES.txt; path = THIRD_PARTY_LICENSES.txt; sourceTree = SOURCE_ROOT; };
 		6A57EA000000000000000028 /* make-installer.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "make-installer.sh"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		6A57EA000000000000000043 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6A57EA000000000000000042 /* Sparkle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		6A57EA000000000000000002 = {
@@ -93,6 +105,7 @@
 			buildConfigurationList = 6A57EA000000000000000011 /* Build configuration list for PBXNativeTarget "GUIWeazle" */;
 			buildPhases = (
 				6A57EA00000000000000000D /* Build Rust program */,
+				6A57EA000000000000000043 /* Frameworks */,
 				6A57EA00000000000000000E /* Resources */,
 			);
 			buildRules = (
@@ -100,6 +113,9 @@
 			dependencies = (
 			);
 			name = GUIWeazle;
+			packageProductDependencies = (
+				6A57EA000000000000000041 /* Sparkle */,
+			);
 			productName = GUIWeazle;
 			productReference = 6A57EA000000000000000004 /* GUIWeazle.app */;
 			productType = "com.apple.product-type.application";
@@ -122,6 +138,9 @@
 				Base,
 			);
 			mainGroup = 6A57EA000000000000000002;
+			packageReferences = (
+				6A57EA000000000000000040 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			productRefGroup = 6A57EA000000000000000003 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -292,6 +311,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		6A57EA000000000000000040 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6A57EA000000000000000041 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A57EA000000000000000040 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 6A57EA000000000000000001 /* Project object */;
 }

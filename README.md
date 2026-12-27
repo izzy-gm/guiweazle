@@ -19,6 +19,7 @@ The Greaseweazle is a USB adapter that reads and writes floppy disks at the magn
 - [Advanced mode](#advanced-mode)
 - [Supported disks](#supported-disks)
 - [How detection works](#how-detection-works)
+- [Updates](#updates)
 - [Troubleshooting](#troubleshooting)
 - [Building](#building)
 - [Project layout](#project-layout)
@@ -34,6 +35,7 @@ The Greaseweazle is a USB adapter that reads and writes floppy disks at the magn
 - **Two modes.** Standard asks three questions. Advanced has every `gw` 1.23 command and option.
 - **Live track map.** See both sides of the disk fill in as each track is read.
 - **Careful with your disks.** Writing and erasing always ask first, and existing backups aren't replaced without a warning.
+- **Keeps itself up to date.** GUIWeazle checks for new versions once a day and asks before installing one.
 - **Sets itself up.** If `gw` isn't on your computer, GUIWeazle offers to install a private copy.
 
 ## Requirements
@@ -46,7 +48,7 @@ Installing the private copy needs Python 3.8 or newer and an internet connection
 
 ## Getting started
 
-1. Download the `.dmg` file from the project's [**Releases** page](https://github.com/izzy-gm/guiweazle/releases), open it, and drag GUIWeazle to your Applications folder.
+1. Download [GUIWeazle.dmg](https://github.com/izzy-gm/guiweazle/releases/latest/download/GUIWeazle.dmg), open it, and drag GUIWeazle to your Applications folder.
 2. Connect the Greaseweazle and the drive, then open GUIWeazle.
 3. If it asks to set up the tools, click **Install the tools**.
 4. Check that the top right corner says your Greaseweazle is connected. If you plug it in later, click **Check again**.
@@ -131,6 +133,12 @@ Formats without PC-style headers, such as Commodore 1541, Apple II and Macintosh
 
 Some systems use exactly the same layout, so detection is a best guess. The app shows how sure it is and lists the other formats that fit. For disks like these, the flux copy is the same whichever one you pick.
 
+## Updates
+
+GUIWeazle looks for a new version once a day and shows you what changed. Nothing is installed until you say so. To check yourself, choose **GUIWeazle > Check for Updates…** or use the Settings menu, where you can also turn the daily check off.
+
+If a disk is being read or written when you install an update, the app waits for the job to finish before it restarts. Every update is signed, and copies that don't match the signature are refused.
+
 ## Troubleshooting
 
 | What you see | What to try |
@@ -155,7 +163,7 @@ The console in Advanced mode has the full `gw` output from the last job, includi
 
 The private copy of `gw` is in the `tools` folder there. Deleting the whole folder resets the app and doesn't touch your backups.
 
-GUIWeazle doesn't collect any information about you. It goes online only to install the tools. `gw` itself checks for new firmware, and downloads it if you choose to update.
+GUIWeazle doesn't collect any information about you. It goes online to look for updates on GitHub once a day, which you can turn off, and to install the tools. `gw` itself checks for new firmware, and downloads it if you choose to update.
 
 ## Building
 
@@ -173,9 +181,33 @@ cargo run --release
 
 ### Publishing a release
 
-`sh macos/release.sh` does the whole job: it builds the app, signs it with a Developer ID, waits for Apple to notarize it, makes the installer, and publishes everything to the project's Gitea server and to GitHub. GitHub needs the [`gh`](https://cli.github.com) program, signed in with `gh auth login`. You need to be signed in to a paid Apple developer account in Xcode.
+```
+sh macos/version.sh 1.2.3    # set the version, raise the build number, start a changelog entry
+# describe the changes in CHANGELOG.md, then commit
+sh macos/release.sh          # build, sign, notarize and publish
+```
 
-To make only the disk image, build the **Installer** scheme in Xcode. It uses the notarized app in `dist` if there is one, or the app Xcode has just built. The result appears in `dist`.
+`release.sh` publishes to GitHub, where installed copies look for updates, and to the project's Gitea server. It needs:
+
+- a paid Apple developer account, signed in under **Xcode > Settings > Accounts**
+- the [`gh`](https://cli.github.com) program, signed in with `gh auth login`
+- the update signing key, in the login keychain under the account name `guiweazle`
+
+Each GitHub release has three files:
+
+| File | Purpose |
+|---|---|
+| `GUIWeazle.dmg` | The installer. The name never changes, so websites can link to the latest version |
+| `GUIWeazle.dmg.sha256` | Its checksum |
+| `appcast.xml` | Tells installed copies the current version, what changed, and the installer's signature |
+
+To make only the disk image, build the **Installer** scheme in Xcode. It uses the notarized app in `dist` if there is one, or the app Xcode has just built.
+
+#### The update key
+
+Updates are handled by [Sparkle](https://sparkle-project.org). `macos/setup-updates.sh` creates the signing key once and puts its public half in `macos/Info.plist`. **Keep a private backup of the key, and never put it in the repository.** Installed copies only accept updates signed with it, so if it's lost they can't be updated. Don't change `SUPublicEDKey` or `SUFeedURL` for the same reason.
+
+If you publish your own version of GUIWeazle, use your own feed address and key.
 
 Rust from Homebrew only builds for the kind of Mac you're using, so Xcode shows a warning and skips the other kind. Use Rust from rustup.rs to make one app for both Intel and Apple Silicon.
 
@@ -193,8 +225,9 @@ The app isn't sandboxed, because it has to start `gw` and reach the USB port. It
 | `src/scp.rs` | Reads flux files and decodes sectors |
 | `src/formats/` | Format names, layouts and detection signatures |
 | `src/install.rs` | Installs the private copy of `gw` |
+| `src/update.rs` | App updates |
 | `src/ui/` | The interface, built with [egui](https://github.com/emilk/egui) |
-| `macos/` | Mac app settings, icon and build script |
+| `macos/` | Mac app settings, icon, and the build and release scripts |
 | `tests/` | Integration tests and the simulated hardware |
 | `tools/make_icon.py` | Draws the app icon |
 | `tools/third_party.py` | Lists the licenses of the libraries in the app |
@@ -235,6 +268,7 @@ GUIWeazle is available under the [Apache License 2.0](LICENSE). You can use, cha
 - GUIWeazle is made by [Beta Design](https://www.betagrafico.com)
 - [Greaseweazle](https://github.com/keirf/greaseweazle) and its host tools are by Keir Fraser and are in the public domain. The format table was generated from their disk definitions
 - [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) are used under the SIL Open Font License. See `assets/fonts`
+- [Sparkle](https://sparkle-project.org) installs updates
 - The Rust libraries built into the app are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)
 
 GUIWeazle is an independent project and isn't affiliated with Greaseweazle.

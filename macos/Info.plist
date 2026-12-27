@@ -36,5 +36,19 @@
 	<string>GUIWeazle saves and opens disk backups in the folder you choose.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>GUIWeazle saves and opens disk backups in the folder you choose.</string>
+	<!-- Updates (Sparkle). The release script reads the GitHub repository from this address. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/izzy-gm/guiweazle/releases/latest/download/appcast.xml</string>
+	<!-- The public half of the signing key. The private half stays in the login keychain of
+	     the Mac that makes releases. Set it with macos/setup-updates.sh. -->
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<!-- Always ask before installing. -->
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
 </dict>
 </plist>

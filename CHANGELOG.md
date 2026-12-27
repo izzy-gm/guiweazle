@@ -2,6 +2,15 @@
 
 Notable changes to GUIWeazle are listed here, newest first. The layout follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Updates from inside the app. GUIWeazle checks once a day and asks before installing anything. You can also check yourself, or turn the daily check off, in the Settings menu
+- An update that is ready while a disk is being read or written waits until the job is finished
+
+Versions 0.1.0 and 0.1.1 can't update themselves, so download this one by hand.
+
 ## [0.1.1] - 2026-12-26
 
 ### Fixed

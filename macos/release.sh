@@ -5,8 +5,9 @@
 #
 # Needs Xcode, signed in to the Apple developer account that owns the app
 # (Xcode > Settings > Accounts), and a clean, committed working copy.
-# Publishes to the Gitea server that the "origin" remote points to and, when there
-# is a remote named "github", to GitHub using the gh program.
+# Publishes to GitHub, where installed copies look for updates, and to the Gitea
+# server that the "origin" remote points to. GitHub needs the gh program, signed in
+# with "gh auth login". Updates need the key that macos/setup-updates.sh makes.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -19,12 +20,39 @@ tag="v$version"
 [ -z "$(git status --porcelain)" ] || fail "Commit your changes first, so the release matches the source."
 notes=$(awk -v v="## [$version]" 'index($0, v) == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md)
 [ -n "$notes" ] || fail "CHANGELOG.md has no section for $version."
+case "$notes" in *TODO:*) fail "Finish the CHANGELOG.md section for $version first." ;; esac
+
+say "Checking GitHub and the update key"
+. macos/sparkle-tools.sh
+plist() { python3 -c 'import plistlib,sys; print(plistlib.load(open("macos/Info.plist","rb"))[sys.argv[1]])' "$1"; }
+build=$(sed -n 's/^CURRENT_PROJECT_VERSION = *//p' macos/Config.xcconfig)
+feed=$(plist SUFeedURL)
+gh_repo=$(printf '%s' "$feed" | sed -n 's#^https://github.com/\([^/]*/[^/]*\)/releases/latest/download/appcast.xml$#\1#p')
+[ -n "$gh_repo" ] || fail "SUFeedURL in macos/Info.plist is not a GitHub release address."
+git remote get-url github >/dev/null 2>&1 || fail "There is no remote named github."
+command -v gh >/dev/null 2>&1 || fail "Install the gh program, then run: gh auth login"
+[ "$(gh repo view "$gh_repo" --json viewerPermission --jq .viewerPermission 2>/dev/null | grep -cE 'ADMIN|MAINTAIN|WRITE')" = 1 ] || fail "gh isn't signed in, or can't write to $gh_repo. Run: gh auth login"
+! gh release view "$tag" --repo "$gh_repo" >/dev/null 2>&1 || fail "$tag is already on GitHub. Raise the version with macos/version.sh."
+[ -n "$(plist SUPublicEDKey)" ] || fail "Set up updates first: sh macos/setup-updates.sh"
+# Installed copies reject anything signed with another key.
+[ "$("$keys" --account "$account" -p)" = "$(plist SUPublicEDKey)" ] || fail "The update key in this Mac's keychain is not the one in macos/Info.plist."
+# They also ignore a build number that isn't higher than their own.
+code=$(curl -sSL -o target/current.xml -w '%{http_code}' "$feed")
+case "$code" in
+    200)
+        current=$(sed -n 's/.*<sparkle:version>\([0-9]*\)<.*/\1/p' target/current.xml | head -1)
+        [ -n "$current" ] || fail "The current update feed has no build number."
+        [ "$build" -gt "$current" ] || fail "Build $build is not higher than build $current, which is already out. Use macos/version.sh." ;;
+    404) ;; # no update has been offered yet
+    *) fail "Could not read the current update feed (HTTP $code)." ;;
+esac
 
 say "Building GUIWeazle $version"
 rm -rf dist
 mkdir -p dist
 archive=dist/GUIWeazle.xcarchive
 xcodebuild -quiet -project GUIWeazle.xcodeproj -scheme GUIWeazle -configuration Release \
+    -clonedSourcePackagesDirPath "$packages" -onlyUsePackageVersionsFromResolvedFile \
     -archivePath "$archive" -allowProvisioningUpdates archive
 
 say "Signing with your Developer ID and sending the app to Apple for notarization"
@@ -63,6 +91,8 @@ xcrun stapler validate dist/GUIWeazle.app || fail "The app is not notarized, so 
 if LC_ALL=C grep -qF "$HOME" dist/GUIWeazle.app/Contents/MacOS/GUIWeazle; then
     fail "The app contains the path of your home folder, so it was not published."
 fi
+[ -d dist/GUIWeazle.app/Contents/Frameworks/Sparkle.framework ] || fail "Sparkle is missing from the app, so it could not update itself."
+spctl --assess --type execute dist/GUIWeazle.app || fail "Gatekeeper would block the app."
 dmg=$(ls dist/GUIWeazle-"$version"-*.dmg)
 
 say "Pushing the source and the $tag tag"
@@ -70,25 +100,38 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "G
 [ "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)" ] || fail "The tag $tag points to a different commit."
 git push origin HEAD "refs/tags/$tag"
 
+case "$dmg" in
+    *universal*) chips="Apple or Intel chips" ;;
+    *apple-silicon*) chips="Apple chips" ;;
+    *) chips="Intel chips" ;;
+esac
 cat > dist/release-notes.md <<N
 GUIWeazle backs up and writes floppy disks with a [Greaseweazle](https://github.com/keirf/greaseweazle), without the command line.
 
-**To install:** download the \`.dmg\`, open it, and drag GUIWeazle to Applications. It needs macOS $(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = \([0-9]*\).*/\1/p' macos/Config.xcconfig) or newer. Files marked "apple-silicon" are for Macs with an Apple chip.
+**To install:** download \`GUIWeazle.dmg\`, open it, and drag GUIWeazle to Applications. It needs macOS $(sed -n 's/^MACOSX_DEPLOYMENT_TARGET = \([0-9]*\).*/\1/p' macos/Config.xcconfig) or newer. It is for Macs with $chips.
 $notes
 N
 
-if url=$(git remote get-url github 2>/dev/null); then
-    say "Publishing to GitHub"
-    git push github HEAD "refs/tags/$tag"
-    gh_repo=$(printf '%s' "$url" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')
-    if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
-        gh release create "$tag" "$dmg" "$dmg.sha256" --repo "$gh_repo" --verify-tag \
-            --title "GUIWeazle $version" --notes-file dist/release-notes.md
-    else
-        echo "gh isn't signed in, so create the release by hand at https://github.com/$gh_repo/releases/new?tag=$tag"
-        echo "Add $dmg and $dmg.sha256. The text for it is in dist/release-notes.md"
-    fi
-fi
+say "Signing the update"
+# The same names every time, so a website can link to the latest version.
+mkdir -p dist/github
+cp "$dmg" dist/github/GUIWeazle.dmg
+(cd dist/github && shasum -a 256 GUIWeazle.dmg > GUIWeazle.dmg.sha256)
+signed=$("$sign" --account "$account" dist/github/GUIWeazle.dmg)
+SIGNED=$signed VERSION=$version BUILD=$build WEB="https://github.com/$gh_repo" NOTES=$notes python3 macos/appcast.py dist/github/GUIWeazle.dmg > dist/github/appcast.xml
+
+say "Publishing to GitHub"
+git push github HEAD:main "refs/tags/$tag"
+# gh keeps the release hidden until every file is attached.
+gh release create "$tag" dist/github/GUIWeazle.dmg dist/github/GUIWeazle.dmg.sha256 dist/github/appcast.xml \
+    --repo "$gh_repo" --verify-tag --latest --title "GUIWeazle $version" --notes-file dist/release-notes.md
+tries=0
+until curl -fsSL "$feed" 2>/dev/null | cmp -s - dist/github/appcast.xml; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 12 ] || fail "The release is out, but its update feed isn't available yet. Check $feed in a few minutes."
+    sleep 10
+done
+echo "Installed copies will now find version $version."
 
 # https://host/owner/name.git -> https://host and owner/name
 remote=$(git remote get-url origin | sed -E 's#^(https?://)[^/@]*@#\1#; s#\.git$##; s#/$##')

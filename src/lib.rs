@@ -8,3 +8,4 @@ pub mod scp;
 pub mod settings;
 pub mod task;
 pub mod ui;
+pub mod update;

@@ -52,5 +52,6 @@ if none:
     assert all("MIT" in x[0] for x in none)
 for t, names in sorted(texts.items(), key=lambda x: x[1][0]):
     out += ["-" * 78, "Used by: " + ", ".join(dict.fromkeys(names)), "", t, ""]
+out += ["-" * 78, "Used by: Sparkle, which installs updates (https://sparkle-project.org)", "", open("macos/Sparkle-LICENSE.txt", encoding="utf-8").read().strip(), ""]
 open("THIRD_PARTY_LICENSES.txt", "w", encoding="utf-8").write("\n".join(out))
 print(len(seen), "libraries,", len(texts), "texts,", len(none), "without a text:", [n[0] for n in none])
