@@ -1,6 +1,7 @@
 //! The Standard-mode jobs: several `gw` commands joined into one button.
 use crate::detect::{self, FormatReport};
 use crate::formats::Format;
+use crate::gw::{State, TrackLine};
 use crate::plan::{self, Layout};
 use crate::rescue::{Finished, Rescue};
 use crate::settings::{Drive, Save};
@@ -51,6 +52,10 @@ pub struct Backup {
     pub recovered: u32,
     /// Track, side and number of sectors still missing.
     pub gaps: Vec<(u32, u32, u32)>,
+    /// Tracks recorded in some other way, often for copy protection.
+    pub odd: Vec<(u32, u32)>,
+    /// Tracks the drive couldn't reach at the start of the disk, when reading the underside.
+    pub unreachable: u32,
     /// Why recovery ended early, if something went wrong.
     pub note: Option<String>,
     /// What another round needs, when something is missing.
@@ -112,7 +117,7 @@ pub fn backup(ctx: &Ctx, j: BackupJob) -> Res<Backup> {
     }
     std::fs::create_dir_all(&j.folder).map_err(|e| format!("Could not use that folder: {e}"))?;
 
-    let (cyls, heads) = layout.map_or((drive.tracks, 2), |l| (l.cyls, l.format.heads));
+    let (cyls, heads) = layout.map_or((drive.tracks, 2), |l| (l.cyls, l.heads()));
     ctx.map(cyls, heads);
     ctx.stage("Copying the disk");
     let tmp = Scratch::new()?;
@@ -120,7 +125,7 @@ pub fn backup(ctx: &Ctx, j: BackupJob) -> Res<Backup> {
         let flux = tmp.0.join("disk.scp");
         ctx.gw(&plan::read_flux(None, &drive, j.revs, true, &flux.to_string_lossy()))?;
         let files = publish(&[(flux, files[0].clone())], j.overwrite)?;
-        return Ok(Backup { files, found: None, recovered: 0, gaps: vec![], note: None, unfinished: None, drive, report });
+        return Ok(Backup { files, found: None, recovered: 0, gaps: vec![], odd: vec![], unreachable: 0, note: None, unfinished: None, drive, report });
     };
     let rescue = Rescue::first_read(ctx, l, drive, j.revs, &tmp.0)?;
     let u = Unfinished { rescue, files, save: j.save, name: j.name };
@@ -138,13 +143,16 @@ pub fn resume(ctx: &Ctx, u: &Unfinished, patience: Duration) -> Res<Backup> {
 fn complete(ctx: &Ctx, mut u: Unfinished, tmp: &Scratch, patience: Duration, overwrite: bool, report: Option<FormatReport>) -> Res<Backup> {
     let ext = u.rescue.layout.format.ext;
     let (flux, image) = (tmp.0.join("disk.scp"), tmp.0.join(format!("disk.{ext}")));
-    let Finished { total, gaps, recovered, note } =
+    let Finished { total, gaps, odd, recovered, note } =
         if u.save == Save::Flux && u.rescue.clean() { u.rescue.save_first(&flux)? } else { u.rescue.run(ctx, &tmp.0, patience, &flux, &image)? };
     let made: Vec<_> = u.files.iter().map(|f| (if f.extension().is_some_and(|e| e == "scp") { flux.clone() } else { image.clone() }, f.clone())).collect();
     let files = publish(&made, overwrite)?;
+    for &(cyl, head) in &odd {
+        ctx.track(TrackLine { cyl, head, state: State::Done, good: 0, total: 0, retry: false });
+    }
     let lost: u32 = gaps.iter().map(|g| g.2).sum();
     let drive = u.rescue.drive.clone();
-    Ok(Backup { files, found: (total > 0).then_some((total - lost, total)), recovered, unfinished: (lost > 0).then(|| Arc::new(u)), gaps, note, drive, report })
+    Ok(Backup { files, found: (total > 0).then_some((total - lost, total)), recovered, unreachable: u.rescue.layout.first(), unfinished: (lost > 0).then(|| Arc::new(u)), gaps, odd, note, drive, report })
 }
 
 /// Moves finished files into place. Until all of them are copied, older ones stay as they were.

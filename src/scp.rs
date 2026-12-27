@@ -1,5 +1,5 @@
 //! SuperCard Pro flux files: reading, pulse statistics and IBM/Amiga sector recognition.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "scp_raw.rs"]
 pub mod raw;
@@ -65,6 +65,15 @@ pub struct Id {
     pub h: u8,
     pub r: u8,
     pub n: u8,
+}
+
+/// What Commodore headers on a track say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cbm {
+    /// Counted from 1. The second side of a 1571 disk continues at 36.
+    pub track: u8,
+    pub id: [u8; 2],
+    pub sectors: usize,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -133,6 +142,58 @@ impl Track {
         }
         let strain = strain / self.intervals.len().max(1) as f64;
         (out, strain)
+    }
+
+    /// True for a clean, regular recording of any kind. Noise and mixed-up signals aren't.
+    /// Real tracks stay under 0.05 here, and unrecorded ones above 0.10.
+    pub fn is_steady(&self) -> bool {
+        let some = &self.intervals[..self.intervals.len().min(40_000)];
+        if some.len() < 5000 {
+            return false;
+        }
+        (900..4300).step_by(25).any(|cell| {
+            let n = f64::from(cell);
+            let off: f64 = some
+                .iter()
+                .map(|&i| {
+                    let m = (f64::from(i) / n).round();
+                    if (1.0..=6.0).contains(&m) { (f64::from(i) - m * n).abs() / n } else { 0.5 }
+                })
+                .sum();
+            off / (some.len() as f64) < 0.07
+        })
+    }
+
+    /// Commodore sector headers, which name their own track. `reversed` plays the track
+    /// backwards, as on the underside of a disk that was turned over.
+    pub fn commodore(&self, reversed: bool) -> Option<Cbm> {
+        let turn = *self.rev_ns.first()? as f64 / 200e6;
+        let back;
+        let t = if reversed {
+            back = Track { intervals: self.intervals.iter().rev().copied().collect(), rev_ns: vec![] };
+            &back
+        } else {
+            self
+        };
+        // The bit rate depends on the track. gw's names for the four zones, at 300 rpm:
+        [3250.0, 3500.0, 3750.0, 4000.0]
+            .into_iter()
+            .filter_map(|cell: f64| {
+                let (bits, _) = t.bits((cell * turn) as u32);
+                let mut seen: BTreeMap<(u8, [u8; 2]), BTreeSet<u8>> = BTreeMap::new();
+                let mut w = 0u32;
+                for (i, &b) in bits.iter().enumerate() {
+                    w = w << 1 | u32::from(b);
+                    if w & 0xf_ffff == 0xf_fd49 {
+                        if let Some(h) = gcr_bytes::<6>(&bits, i - 9).filter(|h| h[1] == h[2] ^ h[3] ^ h[4] ^ h[5] && h[2] < 21 && (1..=70).contains(&h[3])) {
+                            seen.entry((h[3], [h[5], h[4]])).or_default().insert(h[2]);
+                        }
+                    }
+                }
+                seen.into_iter().map(|((track, id), s)| Cbm { track, id, sectors: s.len() }).max_by_key(|c| c.sectors)
+            })
+            .max_by_key(|c| c.sectors)
+            .filter(|c| c.sectors > 2)
     }
 
     /// Looks for sector headers at one bit rate and encoding.
@@ -208,6 +269,20 @@ impl Track {
             .filter(|d| found(d) > 0)
             .max_by(|a, b| found(a).cmp(&found(b)).then(b.strain.total_cmp(&a.strain)))
     }
+}
+
+/// Decodes Commodore's code, where five bits stand for four.
+fn gcr_bytes<const N: usize>(bits: &[u8], at: usize) -> Option<[u8; N]> {
+    const CODE: [u8; 16] = [0b01010, 0b01011, 0b10010, 0b10011, 0b01110, 0b01111, 0b10110, 0b10111, 0b01001, 0b11001, 0b11010, 0b11011, 0b01101, 0b11101, 0b11110, 0b10101];
+    let mut out = [0; N];
+    for (k, o) in out.iter_mut().enumerate() {
+        for half in 0..2 {
+            let p = at + 5 * (2 * k + half);
+            let v = bits.get(p..p + 5)?.iter().fold(0, |v, &b| v << 1 | b);
+            *o = *o << 4 | CODE.iter().position(|&c| c == v)? as u8;
+        }
+    }
+    Some(out)
 }
 
 fn amiga_header(bits: &[u8], p: usize) -> Option<(u8, u8)> {

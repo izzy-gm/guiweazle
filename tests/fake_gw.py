@@ -10,11 +10,14 @@ and data are genuine. Configure it with environment variables:
   FAKE_RPM      drive speed, 300 or 360
   FAKE_TRACKS   tracks the drive can reach, 40 or 80
   FAKE_UNIT     which drive position answers (default A)
+  FAKE_UNDER    SCP file for the underside, a disk of its own that is meant to be turned over
   FAKE_SLOW     seconds to wait per track line
   FAKE_DAMAGE   weak spots, such as "5.0@3=0.8;7.1=1": track 5 side 0 loses its fourth
                 ninth in 80% of turns, and track 7 side 1 never reads anywhere
   FAKE_PHASE    how far into a turn the index is, 0 to 1. Disks written by different drives vary
   FAKE_BESIDE   1 when double-stepped tracks read without damage half a track over
+  FAKE_SILENT   1 for a drive that sends no signal
+  FAKE_LOG      file that gets a line for every device reset
   FAKE_FAIL     file; while it exists, every read fails
 """
 import os, random, re, struct, subprocess, sys, tempfile, time
@@ -65,6 +68,9 @@ def physical(out, want, shift=0):
     revs, tick = d[5], 25e-6 * (d[11] + 1)
     turn = 60000.0 / RPM
     rnd = random.Random(1)
+    under = open(E["FAKE_UNDER"], "rb").read() if E.get("FAKE_UNDER") else b""
+    under_offs = struct.unpack("<168I", under[16:688]) if under else ()
+    top = d
     for j in range(168):
         cyl, head = j // 2, j % 2
         if cyl not in want:
@@ -75,12 +81,19 @@ def physical(out, want, shift=0):
         beside = STEP == 2 and at % 2 and E.get("FAKE_BESIDE")
         o = offs[i] if (at % STEP == 0 or beside) and i < 168 else 0
         weak = [w[1:] for w in WEAK if w[0] == (at // STEP, head) and not beside]
+        d = top
+        # The lower head is four tracks further in, and sees that disk running backwards.
+        if under and head:
+            c = (at + 8) // STEP
+            d, o = under, under_offs[c * 2] if 0 <= at and (at + 8) % STEP == 0 and c < 84 else 0
         table, data = b"", b""
         for r in range(revs):
             if o:
                 t, n, q = struct.unpack("<3I", d[o + 4 + 12 * r:o + 16 + 12 * r])
                 k = turn / (t * tick)
                 v = struct.unpack(">%dH" % n, d[o + q:o + q + 2 * n])
+                if d is under:
+                    v = v[::-1]
                 if abs(k - 1) > 0.02:
                     v = [max(1, round(x * k)) if x else 0 for x in v]
                 # Damage belongs to a spot on the track, so it comes before turning the disk.
@@ -126,8 +139,12 @@ def relay(cmd):
 def main():
     a = sys.argv[1:]
     cmd = a[0] if a else ""
-    if cmd not in ("info", "rpm", "seek", "pin", "read", "write", "erase", "bandwidth") or "--help" in a:
+    if cmd not in ("info", "rpm", "seek", "pin", "read", "write", "erase", "bandwidth", "reset") or "--help" in a:
         return subprocess.call([REAL] + a)
+    if cmd == "reset":
+        if E.get("FAKE_LOG"):
+            open(E["FAKE_LOG"], "a").write("reset\n")
+        return 0
     if cmd == "info":
         say("Host Tools: 1.23\nDevice:\n  Port:     /dev/cu.usbmodem0001\n  Model:    Greaseweazle V4.1\n  MCU:      AT32F403A, 216MHz, 224kB SRAM\n  Firmware: 1.6\n  Serial:   GW0000\n  USB:      Full Speed (12 Mbit/s), 128kB Buffer")
         return 0
@@ -164,6 +181,11 @@ def main():
         if cmd == "write":
             say("All tracks verified")
         return 0
+    if E.get("FAKE_SILENT"):
+        for c in range(80):
+            say("T%d.0: Raw Flux (0 flux in 0.00ms)" % c)
+            time.sleep(0.2)
+        return 0
     with tempfile.TemporaryDirectory() as tmp:
         p = os.path.join(tmp, "p.scp")
         out, fmt, tr = a[-1], opt(a, "--format"), opt(a, "--tracks")
@@ -172,10 +194,11 @@ def main():
         tr = re.sub(r":h[01]\.off=[+-]\d+", "", tr) if tr else tr
         physical(p, wanted(tr), int(shift[1]) if shift else 0)
         say("Reading %s revs=%s" % (tr, opt(a, "--revs", "2")))
-        extra = (["--format", fmt] if fmt else []) + (["--tracks", tr] if tr else [])
+        back = ["--reverse"] if "--reverse" in a else []
+        extra = back + (["--format", fmt] if fmt else []) + (["--tracks", tr] if tr else [])
         if fmt and "--raw" in a:
             rc = relay([REAL, "convert"] + extra + [p, os.path.join(tmp, "x.img")])
-            quiet = subprocess.run([REAL, "convert", "--tracks", tr, p, out], capture_output=True)
+            quiet = subprocess.run([REAL, "convert"] + back + ["--tracks", tr, p, out], capture_output=True)
             return rc or quiet.returncode
         return relay([REAL, "convert"] + extra + [p, out])
 

@@ -73,6 +73,16 @@ If the disk matters, write protect it before you start. Slide the tab open on a 
 
 When it finishes, **Perfect copy** means every sector read correctly. **Next disk** clears the way for another one and counts the name up, so "Disk 1 of 4" becomes "Disk 2 of 4".
 
+#### Disks with a separate disk on each side
+
+Many Commodore 64 disks were made for drives with one head: you turn the disk over to use the other side. GUIWeazle recognises these "flippy" disks and lets you choose **Side A** or **Side B**. **Leave the label up for both.** Side B is read from below, and played backwards.
+
+The lower head of a normal drive sits four tracks further in, so tracks 1 to 4 of side B are out of its reach, and the result says so. Turning the disk over doesn't usually help: most drives need to see the disk's index hole, which is then in the wrong place. A drive modified for flippy disks can read all of side B, with the label down or from below, using Advanced mode.
+
+#### Copy protection
+
+Some tracks were recorded in an unusual way on purpose, often as copy protection. If a track has a clean signal but no normal sectors, GUIWeazle lists it separately and doesn't treat it as damage. The flux file keeps such tracks. An image such as `.d64` can't, so a protected program may not start from the image.
+
 #### Damaged disks
 
 If some sectors can't be read, GUIWeazle reads those tracks again by itself. It moves the head in from both directions, and on a 40-track disk in an 80-track drive it also tries half a track to the side. Every good piece is joined into the same files:
@@ -90,6 +100,8 @@ Set it to 0 to skip recovery. You can still start it from the result with **Try 
 | Result | Meaning |
 |---|---|
 | **Perfect copy** | Every sector read correctly the first time |
+| **Good copy** | Every normal sector read correctly, but some tracks are protected. They are listed |
+| **Saved, but not complete** | Everything the drive could reach read correctly, but some tracks of side B were out of reach |
 | **Fully recovered** | Some sectors needed more reads, and the files are complete |
 | **Saved, with gaps** | Some sectors are still missing. The tracks are listed |
 

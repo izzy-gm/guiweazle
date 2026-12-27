@@ -28,15 +28,47 @@ pub struct Layout {
     pub format: &'static Format,
     pub step: u32,
     pub cyls: u32,
+    /// Reads the underside of a disk that is meant to be turned over, with the head this many
+    /// steps from where the track would be on the upper side. Everything runs backwards there.
+    pub under: Option<i32>,
 }
 
 impl Layout {
     pub fn new(format: &'static Format, drive: &Drive) -> Self {
         let cyls = if format.id == "commodore.1541" { 35 } else { format.cyls };
-        Layout { format, step: step_for(format, drive), cyls }
+        Layout { format, step: step_for(format, drive), cyls, under: None }
     }
     pub fn tracks(&self) -> String {
-        tracks(self.cyls, self.format.heads, self.step)
+        format!("c={}-{}:h={}{}", self.first(), self.cyls.max(1) - 1, if self.heads() > 1 { "0-1" } else { "0" }, self.place(false))
+    }
+    pub fn heads(&self) -> u32 {
+        if self.under.is_some() { 1 } else { self.format.heads }
+    }
+    /// The underside's head sits further in, so the outermost tracks are out of its reach.
+    pub fn first(&self) -> u32 {
+        self.under.map_or(0, |o| (-o).max(0) as u32).div_ceil(self.step.max(1))
+    }
+    /// Where the head goes for a track.
+    pub fn position(&self, cyl: u32) -> u32 {
+        (cyl * self.step).saturating_add_signed(self.under.unwrap_or(0))
+    }
+    /// The part of a track list that maps the disk's tracks to head positions.
+    fn place(&self, beside: bool) -> String {
+        let mut s = String::new();
+        if self.step > 1 {
+            s += &format!(":step={}", self.step);
+        }
+        if self.under.is_some() {
+            s += ":hswap";
+        }
+        let off = self.under.unwrap_or(0) + i32::from(beside);
+        if off != 0 {
+            s += &format!(":h0.off={off:+}");
+            if self.under.is_none() {
+                s += &format!(":h1.off={off:+}");
+            }
+        }
+        s
     }
 }
 
@@ -54,6 +86,9 @@ pub fn read_flux(l: Option<&Layout>, drive: &Drive, revs: u32, overwrite: bool, 
             // Damaged tracks are read again afterwards, see rescue.rs. gw's own retries
             // report sectors that its SCP files don't keep.
             a.push("--retries=0".into());
+            if l.under.is_some() {
+                a.push("--reverse".into());
+            }
             a.push(format!("--tracks={}", l.tracks()));
         }
         // Unknown disk: keep everything the drive can reach.
@@ -69,7 +104,7 @@ pub fn convert(l: &Layout, overwrite: bool, input: &str, out: &str) -> Vec<Strin
         a.push("--no-clobber".into());
     }
     a.push(format!("--format={}", l.format.id));
-    a.push(format!("--tracks={}", tracks(l.cyls, l.format.heads, 1)));
+    a.push(format!("--tracks={}", format_args!("c={}-{}:h={}", l.first(), l.cyls.max(1) - 1, if l.heads() > 1 { "0-1" } else { "0" })));
     a.push(input.into());
     a.push(out.into());
     a
@@ -86,14 +121,14 @@ pub fn seek(drive: &Drive, cyl: u32) -> Vec<String> {
 
 /// Another read of a few tracks. `beside` shifts the head one step on a double-stepped disk.
 pub fn reread(l: &Layout, drive: &Drive, revs: u32, cyls: &[u32], heads: &[u32], beside: bool, out: &str) -> Vec<String> {
-    let mut t = some(cyls, heads);
-    if l.step > 1 {
-        t += &format!(":step={}", l.step);
+    let t = some(cyls, heads) + &l.place(beside);
+    let mut a: Vec<String> = vec!["read".into(), format!("--drive={}", drive.unit), format!("--revs={revs}"), "--raw".into(), format!("--format={}", l.format.id), "--retries=0".into()];
+    if l.under.is_some() {
+        a.push("--reverse".into());
     }
-    if beside {
-        t += ":h0.off=+1:h1.off=+1";
-    }
-    vec!["read".into(), format!("--drive={}", drive.unit), format!("--revs={revs}"), "--raw".into(), format!("--format={}", l.format.id), "--retries=0".into(), t, out.into()]
+    a.push(t);
+    a.push(out.into());
+    a
 }
 
 pub fn convert_some(l: &Layout, cyls: &[u32], heads: &[u32], input: &str, out: &str) -> Vec<String> {
@@ -468,6 +503,18 @@ mod tests {
 
     fn five_inch_hd() -> Drive {
         Drive { media: Media::Five, tracks: 80, known: true, rpm: Some(360.0), ..Default::default() }
+    }
+
+    #[test]
+    fn underside_tracks() {
+        let d = Drive { media: Media::Five, tracks: 80, known: true, ..Default::default() };
+        let l = Layout { under: Some(-8), ..Layout::new(crate::formats::find("commodore.1541").unwrap(), &d) };
+        assert_eq!((l.first(), l.position(4), l.position(34)), (4, 0, 60));
+        assert_eq!(l.tracks(), "c=4-34:h=0:step=2:hswap:h0.off=-8");
+        let a = reread(&l, &d, 3, &[5], &[0], true, "x.scp").join(" ");
+        assert!(a.ends_with("--reverse --tracks=c=5:h=0:step=2:hswap:h0.off=-7 x.scp"), "{a}");
+        let n = Layout::new(crate::formats::find("ibm.360").unwrap(), &d);
+        assert!(reread(&n, &d, 3, &[5], &[0], true, "x.scp").join(" ").contains("c=5:h=0:step=2:h0.off=+1:h1.off=+1"));
     }
 
     #[test]

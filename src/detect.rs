@@ -2,7 +2,7 @@
 use crate::formats::{self, Format, Media, Sig, FORMATS};
 use crate::gw;
 use crate::plan;
-use crate::scp::{Decoded, Scp};
+use crate::scp::{Cbm, Decoded, Scp};
 use crate::settings::Drive;
 use crate::task::{Ctx, Res, Stop};
 use std::path::Path;
@@ -78,11 +78,17 @@ pub struct FormatReport {
     pub why: String,
     /// Other formats with the same layout on disk.
     pub alternatives: Vec<&'static str>,
+    /// Set when the underside is a disk of its own, meant to be turned over. See `Layout::under`.
+    pub under: Option<i32>,
 }
 
 impl FormatReport {
     pub fn layout(&self) -> Option<plan::Layout> {
-        formats::find(self.id).map(|format| plan::Layout { format, step: self.step, cyls: self.cyls })
+        formats::find(self.id).map(|format| plan::Layout { format, step: self.step, cyls: self.cyls, under: None })
+    }
+    /// The disk on the underside.
+    pub fn underside(&self) -> Option<plan::Layout> {
+        self.under.and_then(|o| Some(plan::Layout { under: Some(o), ..self.layout()? }))
     }
 }
 
@@ -96,6 +102,7 @@ pub struct Analysis {
     pub candidates: Vec<(&'static Format, i32)>,
     /// Something on the disk itself names the system, not just its geometry.
     pub signed: bool,
+    pub under: Option<i32>,
 }
 
 /// Cylinders sampled for detection: enough to see the layout, quick to read.
@@ -117,6 +124,11 @@ pub fn analyse(scp: &Scp, media: Media, drive_tracks: u32) -> Analysis {
     if written.is_empty() {
         a.blank = true;
         return a;
+    }
+    if media == Media::Five || media == Media::Any {
+        if let Some(c) = commodore(scp) {
+            return c;
+        }
     }
     let decoded: Vec<((u32, u32), Decoded)> = written.iter().filter_map(|&(k, t)| Some((k, t.best_decode()?))).collect();
     let rpm = written.iter().find_map(|(_, t)| t.rpm()).unwrap_or(300.0);
@@ -198,6 +210,41 @@ pub fn analyse(scp: &Scp, media: Media, drive_tracks: u32) -> Analysis {
     a
 }
 
+/// Recognises Commodore disks by their sector headers. They name their track, which tells how
+/// the disk sits in the drive and what the second side is: more of the same disk, as the 1571
+/// writes it, or another disk recorded upside down for drives with one head.
+fn commodore(scp: &Scp) -> Option<Analysis> {
+    let read = |head: u32, reversed: bool| -> Vec<(u32, Cbm)> { scp.tracks.iter().filter(|(k, _)| k.1 == head).filter_map(|(k, t)| Some((k.0, t.commodore(reversed)?))).collect() };
+    let top = read(0, false);
+    let fits = |step: u32| top.iter().filter(|(c, h)| u32::from(h.track - 1) * step == *c).count();
+    let step = if fits(2) > fits(1) { 2 } else { 1 };
+    if fits(step) < 2 {
+        return None;
+    }
+    let second = read(1, false).iter().filter(|(c, h)| u32::from(h.track) == 36 + c / step).count();
+    let (mut under, mut id) = (None, "commodore.1541");
+    if second >= 2 {
+        id = "commodore.1571";
+    } else {
+        // Most tracks have to agree on how far the lower head is from the upper one.
+        let mut offsets = std::collections::BTreeMap::new();
+        for (c, h) in read(1, true) {
+            *offsets.entry(c as i32 - i32::from(h.track - 1) * step as i32).or_insert(0) += 1;
+        }
+        under = offsets.into_iter().max_by_key(|o| o.1).filter(|o| o.1 >= 2 && (-12..=0).contains(&o.0)).map(|o| o.0);
+    }
+    let name = top.iter().map(|t| t.1.id).find(|i| i.iter().all(u8::is_ascii_alphanumeric)).map_or(String::new(), |i| format!(" with disk ID {}{}", i[0] as char, i[1] as char));
+    Some(Analysis {
+        step: Some(step),
+        double_sided: id == "commodore.1571",
+        summary: format!("Found Commodore sector headers{name}."),
+        candidates: formats::find(id).map(|f| (f, 100)).into_iter().collect(),
+        signed: true,
+        under,
+        ..Default::default()
+    })
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Boot {
     pub family: &'static str,
@@ -242,6 +289,9 @@ pub fn format(ctx: &Ctx, drive: &Drive, dir: &Path) -> Res<FormatReport> {
 
 struct Hit {
     good: u32,
+    total: u32,
+    /// Sample tracks with a clean recording but no sectors.
+    odd: u32,
     ratio: f64,
     score: i32,
     f: &'static Format,
@@ -301,13 +351,20 @@ pub fn from_sample(ctx: &Ctx, scp: &Scp, sample: &Path, media: Media, drive_trac
         let out = dir.join(format!("test.{}", f.ext));
         let (text, _) = ctx.gw_raw(&["convert".into(), format!("--format={}", f.id), t, sample.to_string_lossy().into_owned(), out.to_string_lossy().into_owned()])?;
         let Some((good, total)) = text.lines().find_map(gw::parse_found).filter(|x| x.1 > 0) else { continue };
-        let hit = Hit { good, ratio: f64::from(good) / f64::from(total), score: *score, f, step, cyls: recorded_cyls(&text, f) };
+        // Tracks the disk never had, or that hold something else on purpose, say nothing about
+        // how well the format fits.
+        let cyls = recorded_cyls(&text, f);
+        let lines: Vec<_> = text.lines().filter_map(gw::parse_track).filter(|t| t.cyl < cyls).collect();
+        let is_odd = |t: &gw::TrackLine| t.good == 0 && scp.tracks.get(&(t.cyl * step, t.head)).is_some_and(|x| x.is_steady());
+        let odd = if a.signed { lines.iter().filter(|t| is_odd(t)).count() as u32 } else { 0 };
+        let fair: u32 = lines.iter().filter(|t| !(a.signed && is_odd(t))).map(|t| t.total).sum();
+        let hit = Hit { good, total, odd, ratio: f64::from(good) / f64::from(fair.max(good).max(1)), score: *score, f, step, cyls };
         // Prefer the format that explains most of the disk, then the more popular one.
         let better = best.as_ref().is_none_or(|b| if (hit.ratio - b.ratio).abs() > 0.15 { hit.ratio > b.ratio } else { hit.good > b.good });
         if hit.ratio > 0.3 && better {
             equals.clear();
             best = Some(hit);
-        } else if best.as_ref().is_some_and(|b| b.good == good) {
+        } else if best.as_ref().is_some_and(|b| b.good == good && b.total == total) {
             equals.push(f.id);
         }
         // Layouts identified from their headers can stop at the first full match.
@@ -315,7 +372,7 @@ pub fn from_sample(ctx: &Ctx, scp: &Scp, sample: &Path, media: Media, drive_trac
             break;
         }
     }
-    let Some(Hit { ratio, score, f, step, cyls, .. }) = best else {
+    let Some(Hit { ratio, score, f, step, cyls, odd, .. }) = best else {
         return Err(Stop::Failed(format!(
             "{} GUIWeazle couldn't match it to a format it knows. You can still save a flux copy, which keeps everything on the disk, or pick the format yourself.",
             if a.summary.is_empty() { "The disk has a recording on it." } else { &a.summary }
@@ -330,12 +387,14 @@ pub fn from_sample(ctx: &Ctx, scp: &Scp, sample: &Path, media: Media, drive_trac
     } else {
         Confidence::Medium
     };
-    let checked = if cyls < f.cyls || ratio > 0.995 {
+    let checked = if odd > 0 && ratio > 0.995 {
+        "The normal sample tracks read correctly. One or more hold something else, which is often copy protection.".to_string()
+    } else if ratio > 0.995 {
         "Every recorded sample track read correctly.".to_string()
     } else {
         format!("{:.0}% of the sample sectors read correctly.", ratio * 100.0)
     };
-    Ok(FormatReport { id: f.id, step, cyls, confidence, why: format!("{} {checked}", a.summary).trim().to_string(), alternatives })
+    Ok(FormatReport { id: f.id, step, cyls, confidence, why: format!("{} {checked}", a.summary).trim().to_string(), alternatives, under: a.under })
 }
 
 #[cfg(test)]

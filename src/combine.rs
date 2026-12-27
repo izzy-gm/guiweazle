@@ -238,7 +238,16 @@ pub fn combine(ctx: &Ctx, j: &CombineJob) -> Res<Combined> {
     let data = std::mem::take(&mut copies[0].data);
     let mut rescue = Rescue::of_copies(l, copies.into_iter().map(|c| (c.flux, c.good)).collect());
     let held = rescue.finish(ctx, &tmp.0, &flux, &image)?;
-    let f = rescue.result(&held);
+    let mut f = rescue.result(&held);
+    // Tracks that none of the files has at all, such as the underside's first ones.
+    let absent: Vec<_> = (0..l.cyls).flat_map(|c| (0..l.format.heads).map(move |h| (c, h))).filter(|t| !held.contains_key(t)).collect();
+    let should = if l.format.id == "commodore.1541" && l.cyls == 35 { 683 } else { l.format.sectors };
+    if !absent.is_empty() && should > f.total {
+        let each = ((should - f.total) / absent.len() as u32).max(1);
+        f.gaps.extend(absent.iter().map(|t| (t.0, t.1, each)));
+        f.gaps.sort_unstable();
+        f.total += each * absent.len() as u32;
+    }
 
     // Where copies disagree, find out which one ended up in the result.
     let mut from_others = 0;

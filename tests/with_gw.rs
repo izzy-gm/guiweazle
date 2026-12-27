@@ -549,6 +549,49 @@ fn combining_spots_differences() {
     assert!(!d.path("combined/Wrong.scp").exists());
 }
 
+/// A floppy for one-headed drives: a Commodore disk on each side, the second one upside down.
+#[test]
+fn reads_both_disks_of_a_flippy() {
+    use guiweazle::flow::{backup, detect_all, BackupJob};
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, seed: u32| -> (Vec<u8>, PathBuf) {
+        let data: Vec<u8> = (0..683 * 256u32).map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        let (img, scp) = (dir.path().join(format!("{name}.d64")), dir.path().join(format!("{name}.scp")));
+        std::fs::write(&img, &data).unwrap();
+        output(&gw, &["convert".into(), "--format=commodore.1541".into(), "--tracks=c=0-34".into(), img.to_string_lossy().into_owned(), format!("{}::revs=3", scp.to_string_lossy())]);
+        (data, scp)
+    };
+    let ((a, top), (b, under)) = (make("a", 1), make("b", 77_777));
+    for (k, v) in [("REAL_GW", gw.to_str().unwrap()), ("FAKE_DISK", top.to_str().unwrap()), ("FAKE_UNDER", under.to_str().unwrap()), ("FAKE_STEP", "2"), ("FAKE_RPM", "360"), ("FAKE_TRACKS", "80"), ("FAKE_UNIT", "A")] {
+        std::env::set_var(k, v);
+    }
+    let drive = Drive { media: Media::Five, tracks: 80, known: true, ..Default::default() };
+    let d = drive.clone();
+    let (_, r) = run(&fake(), move |c| detect_all(c, d)).unwrap();
+    eprintln!("{r:?}");
+    assert_eq!((r.id, r.confidence, r.step, r.cyls, r.under), ("commodore.1541", detect::Confidence::High, 2, 35, Some(-8)));
+    assert!(r.alternatives.is_empty());
+
+    let folder = dir.path().join("out");
+    let job = |layout, name: &str| BackupJob { drive: drive.clone(), layout, unknown_ok: false, save: guiweazle::settings::Save::Both, revs: 3, folder: folder.clone(), name: name.into(), overwrite: false, patience: Duration::ZERO };
+    let j = job(r.layout(), "A");
+    let x = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+    assert_eq!((x.found, x.unreachable), (Some((683, 683)), 0));
+    assert!(std::fs::read(&x.files[1].0).unwrap()[..a.len()] == a);
+    let j = job(r.underside(), "B");
+    let x = run(&fake(), move |c| backup(c, j)).ok().unwrap();
+    assert_eq!((x.found, x.unreachable), (Some((599, 599)), 4));
+    assert!(std::fs::read(&x.files[1].0).unwrap()[84 * 256..b.len()] == b[84 * 256..]);
+    std::env::remove_var("FAKE_UNDER");
+
+    // A real 1571 disk uses both sides for one disk.
+    let c = Case { format: "commodore.1571", media: Media::Five, rpm: 360, reach: 80 };
+    let r = detect_case(&gw, &c, None).unwrap();
+    assert_eq!((r.id, r.confidence, r.under), ("commodore.1571", detect::Confidence::High, None));
+}
+
 #[test]
 fn cancel_stops_quickly() {
     if cfg!(windows) || !Path::new("/bin/sleep").exists() {
@@ -566,4 +609,45 @@ fn cancel_stops_quickly() {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Stopping in the middle of a read must switch the drive's motor off.
+#[test]
+fn stopping_releases_the_drive() {
+    use guiweazle::settings::Save;
+    let gw = need_gw!();
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Damaged::new(gw, 0);
+    let log = d.path("log");
+    std::env::set_var("FAKE_LOG", &log);
+    std::env::set_var("FAKE_SLOW", "0.2");
+    let j = d.job(Save::Both);
+    let t = Task::spawn(fake(), String::new(), || {}, move |c| guiweazle::flow::backup(c, j));
+    std::thread::sleep(Duration::from_secs(4));
+    t.cancel();
+    let start = std::time::Instant::now();
+    let r = loop {
+        if let Some(r) = t.finished() {
+            break r;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    std::env::remove_var("FAKE_LOG");
+    std::env::remove_var("FAKE_SLOW");
+    assert!(matches!(r, Err(Stop::Cancelled)));
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "reset\n");
+    assert!(!d.path("out/Worn disk.scp").exists());
+
+    // A drive that sends nothing is given up quickly, and released too.
+    let log = d.path("log2");
+    std::env::set_var("FAKE_LOG", &log);
+    std::env::set_var("FAKE_SILENT", "1");
+    let start = std::time::Instant::now();
+    let r = run(&fake(), |c| c.gw(&["read".into(), "--fake-index=360rpm".into(), "x.scp".into()]));
+    std::env::remove_var("FAKE_LOG");
+    std::env::remove_var("FAKE_SILENT");
+    assert!(matches!(r, Err(Stop::Failed(m)) if m.contains("Take the disk out")));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "reset\n");
 }

@@ -30,6 +30,10 @@ impl From<String> for Stop {
     }
 }
 
+/// Empty reads in a row that show the drive isn't sending anything.
+const SILENT: u32 = 4;
+const NO_SIGNAL: &str = "The drive isn't sending any signal, so the read was stopped. Take the disk out: some drives keep spinning for as long as they can't see its index hole. This happens when a disk is in upside down. Put it back with the label up.";
+
 pub type Res<T> = Result<T, Stop>;
 
 #[derive(Clone)]
@@ -170,15 +174,41 @@ impl Ctx {
         self.send(Event::Command(shell_line("gw", &args)));
         let mut c = gw::quiet(Command::new(&self.gw));
         c.args(&args);
-        self.run_with(c, map)
+        let hardware = args.first().is_some_and(|a| !matches!(a.as_str(), "convert" | "info" | "update"));
+        let r = self.run_with(c, map, hardware);
+        if hardware && (matches!(r, Err(Stop::Cancelled)) || matches!(&r, Err(Stop::Failed(m)) if m == NO_SIGNAL)) {
+            self.release_drive();
+        }
+        r
+    }
+
+    /// An interrupted gw can't always switch the motor off itself. Resetting the device does,
+    /// for whichever drive was in use. Its delay settings are kept.
+    fn release_drive(&self) {
+        let mut c = gw::quiet(Command::new(&self.gw));
+        c.arg("reset").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if !self.device.is_empty() {
+            c.arg(format!("--device={}", self.device));
+        }
+        self.send(Event::Command("gw reset".into()));
+        let Ok(mut child) = c.spawn() else { return };
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// Runs any program with live output and cancellation.
     pub fn run(&self, c: Command) -> Res<(String, bool)> {
-        self.run_with(c, true)
+        self.run_with(c, true, false)
     }
 
-    fn run_with(&self, mut c: Command, map: bool) -> Res<(String, bool)> {
+    fn run_with(&self, mut c: Command, map: bool, hardware: bool) -> Res<(String, bool)> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Stop::Cancelled);
         }
@@ -198,29 +228,34 @@ impl Ctx {
         drop(tx);
         let mut text = String::new();
         let mut asked: Option<Instant> = None;
+        // Some drives send nothing at all when they can't see the index hole.
+        let mut silent = 0;
         let mut take = |l: String| {
+            silent = if l.ends_with("(0 flux in 0.00ms)") { silent + 1 } else { 0 };
             if let Some(t) = gw::parse_track(&l).filter(|_| map) {
                 self.send(Event::Track(t));
             }
             text.push_str(&l);
             text.push('\n');
             self.send(Event::Line(l));
+            silent >= SILENT
         };
+        let mut dead = false;
         let status = loop {
             while let Ok(l) = rx.recv_timeout(Duration::from_millis(50)) {
-                take(l);
-                if self.cancel.load(Ordering::Relaxed) {
+                dead |= take(l) && hardware;
+                if dead || self.cancel.load(Ordering::Relaxed) {
                     break;
                 }
             }
-            if self.cancel.load(Ordering::Relaxed) {
+            if dead || self.cancel.load(Ordering::Relaxed) {
                 match asked {
                     // Ctrl-C lets gw stop the motor and release the drive.
                     None => {
                         interrupt(&mut child);
                         asked = Some(Instant::now());
                     }
-                    Some(t) if t.elapsed() > Duration::from_secs(6) => {
+                    Some(t) if t.elapsed() > Duration::from_secs(4) => {
                         let _ = child.kill();
                     }
                     _ => {}
@@ -231,7 +266,10 @@ impl Ctx {
             }
         };
         while let Ok(l) = rx.recv_timeout(Duration::from_millis(300)) {
-            take(l);
+            let _ = take(l);
+        }
+        if dead && !self.cancel.load(Ordering::Relaxed) {
+            return Err(Stop::Failed(NO_SIGNAL.into()));
         }
         if asked.is_some() {
             return Err(Stop::Cancelled);

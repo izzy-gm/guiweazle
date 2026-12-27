@@ -31,7 +31,7 @@ pub enum Done {
 /// What the last job came to, shown until the next one starts.
 pub enum Outcome {
     None,
-    Backup(Backup),
+    Backup(Box<Backup>),
     Written(Written),
     Combined(Box<Combined>),
     Ok(String),
@@ -191,7 +191,7 @@ impl App {
                     self.set_format(r);
                 }
                 self.std.unfinished = b.unfinished.clone();
-                self.outcome = Outcome::Backup(b);
+                self.outcome = Outcome::Backup(Box::new(b));
             }
             Ok(Done::Written(w)) => {
                 self.set_drive(w.drive.clone());
@@ -222,6 +222,7 @@ impl App {
     fn set_format(&mut self, r: FormatReport) {
         self.adv.apply(&mut self.s, &r);
         self.std.format = r.id.into();
+        self.std.under &= r.under.is_some();
         self.std.report = Some(r);
     }
 
@@ -481,7 +482,7 @@ impl eframe::App for App {
         if let Some(t) = &self.task {
             t.cancel();
             let start = std::time::Instant::now();
-            while t.finished().is_none() && start.elapsed().as_secs() < 4 {
+            while t.finished().is_none() && start.elapsed().as_secs() < 10 {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
         }

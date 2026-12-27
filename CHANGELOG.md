@@ -8,10 +8,19 @@ Notable changes to GUIWeazle are listed here, newest first. The layout follows [
 
 - **Combine copies** in Standard mode. If you have the same disk more than once and each one is damaged, choose a flux file from each and GUIWeazle joins the good parts into one flux file and image. No Greaseweazle is needed
 - The copies are compared first. Different disks are refused, and small differences, such as saved scores, are listed
+- Commodore disks are recognised by their own sector headers instead of by trial. A Commodore 64 disk is no longer confused with a Commodore 128 / 1571 one
+- "Flippy" disks, which hold a separate disk on each side for one-headed drives, are recognised. Choose **Side A** or **Side B**. Side B is read from below, so the disk stays in with its label up
+- Tracks recorded in an unusual way, as some copy protection is, are reported as such instead of as damage, and no time is spent trying to recover them
 
 ### Changed
 
 - Joined tracks are checked as they are made. If a sector is lost because the reads don't line up, the track is joined another way
+- Stopping a job, or quitting during one, resets the Greaseweazle so that the drive's motor is switched off
+- A read stops within seconds if the drive sends no signal, and says to take the disk out
+
+### Fixed
+
+- The detection result could say that every sample track read correctly when some hadn't
 
 ## [0.4.0] - 2026-12-26
 

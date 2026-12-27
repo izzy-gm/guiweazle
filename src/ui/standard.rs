@@ -24,6 +24,8 @@ pub struct State {
     job: Job,
     pub format: String,
     pub report: Option<FormatReport>,
+    /// Back up the disk on the underside instead.
+    pub(super) under: bool,
     unknown_ok: bool,
     name: String,
     folder: PathBuf,
@@ -46,6 +48,7 @@ impl State {
             job: Job::Backup,
             format: String::new(),
             report: None,
+            under: false,
             unknown_ok: false,
             name: String::new(),
             folder: s.folder.clone().unwrap_or_else(|| home.join("Documents").join("Floppy Backups")),
@@ -62,6 +65,7 @@ impl State {
 
     fn layout(&self, s: &Settings) -> Option<Layout> {
         match self.report.as_ref().filter(|r| r.id == self.format) {
+            Some(r) if self.under => r.underside().or_else(|| r.layout()),
             Some(r) => r.layout(),
             None => formats::find(&self.format).map(|f| Layout::new(f, &s.drive)),
         }
@@ -182,6 +186,15 @@ impl App {
                 };
                 ui.label(RichText::new(format!("{t}: {}", formats::label(r.id))).family(semi()).color(c));
                 dim(ui, &r.why);
+                if let Some(l) = r.underside() {
+                    ui.horizontal(|ui| {
+                        ui.label("Each side is a separate disk. Back up");
+                        segments(ui, &mut self.std.under, &[(false, "Side A"), (true, "Side B")]);
+                    });
+                    if self.std.under {
+                        dim(ui, format!("Leave the disk label up: side B is read from below. Tracks 1 to {} are out of this drive's reach there.", l.first()));
+                    }
+                }
                 if !r.alternatives.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         dim(ui, "These look the same on disk:");
@@ -489,7 +502,7 @@ impl App {
             });
             return;
         }
-        let (mut next, mut reveal, mut flux_only, mut again, mut fresh) = (false, None, false, false, false);
+        let (mut next, mut reveal, mut flux_only, mut again, mut fresh, mut other) = (false, None, false, false, false, false);
         let more = self.std.unfinished.as_ref().map(|u| format!("Recover more of \"{}\"", u.name));
         egui::ScrollArea::vertical().id_salt("result").show(ui, |ui| match &self.outcome {
             Outcome::None => {
@@ -500,6 +513,10 @@ impl App {
                     Some((g, t)) if g == t && b.recovered > 0 => {
                         (p.good, "Fully recovered", format!("{} at first. More reads recovered everything, and the files have all {t} sectors.", unreadable(b.recovered)))
                     }
+                    Some((g, t)) if g == t && b.unreachable > 0 => {
+                        (p.partial, "Saved, but not complete", format!("All {t} sectors within reach read correctly. Tracks 1 to {} are missing, because this drive's lower head can't get that far out.", b.unreachable))
+                    }
+                    Some((g, t)) if g == t && !b.odd.is_empty() => (p.good, "Good copy", format!("All {t} normal sectors read correctly.")),
                     Some((g, t)) if g == t => (p.good, "Perfect copy", format!("All {t} sectors read correctly.")),
                     Some((g, t)) => {
                         let extra = if b.recovered > 0 { format!(" More reads recovered {} of them.", b.recovered) } else { String::new() };
@@ -512,22 +529,29 @@ impl App {
                 ui.label(strong(title).size(17.0).color(c));
                 ui.label(text);
                 if !b.gaps.is_empty() {
-                    let list: Vec<_> = b.gaps.iter().take(8).map(|(c, h, n)| format!("track {c} side {h} ({n})")).collect();
-                    let rest = b.gaps.len().saturating_sub(8);
-                    let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
-                    ui.label(format!("Still missing: {}{rest}.", list.join(", ")));
+                    ui.label(format!("Still missing: {}.", listed(b.gaps.iter().map(|(c, h, n)| format!("{} ({n})", track_name(&self.std.format, *c, *h))).collect())));
                 }
                 if let Some(e) = &b.note {
                     ui.label(format!("Recovery ended early: {e}"));
                 }
+                if b.unreachable > 0 && !b.gaps.is_empty() {
+                    ui.label(format!("Tracks 1 to {} are missing, because this drive's lower head can't get that far out.", b.unreachable));
+                }
                 ui.horizontal_wrapped(|ui| {
+                    if self.std.report.as_ref().is_some_and(|r| r.under.is_some() && r.id == self.std.format) && !self.std.under {
+                        other = if b.unfinished.is_none() { primary(ui, "Back up side B", 14.0, true).clicked() } else { ui.button("Back up side B").clicked() };
+                    }
                     again = b.unfinished.is_some() && primary(ui, "Try to recover more", 14.0, true).clicked();
-                    let done = b.unfinished.is_none();
+                    let done = b.unfinished.is_none() && (self.std.under || self.std.report.as_ref().is_none_or(|r| r.under.is_none()));
                     next = if done { primary(ui, "Next disk", 14.0, true).clicked() } else { ui.button("Next disk").clicked() };
                     if ui.button("Show files").clicked() {
                         reveal = b.files.first().map(|f| f.0.clone());
                     }
                 });
+                if !b.odd.is_empty() {
+                    let list = listed(b.odd.iter().map(|(c, h)| track_name(&self.std.format, *c, *h)).collect());
+                    ui.label(format!("Recorded in an unusual way: {list}. It's a clean signal without normal sectors, which is often copy protection. A flux file keeps it, but an image can't."));
+                }
                 if !b.gaps.is_empty() {
                     ui.label("Cleaning the disk or the drive heads often helps. Put the same disk back in, and new reads add to this copy.");
                 }
@@ -564,14 +588,21 @@ impl App {
             again = ui.button(t).clicked();
         }
         if next {
-            self.std.name = flow::next_name(&self.std.name);
+            self.std.name = flow::next_name(self.std.name.trim_end().trim_end_matches("[side B]").trim_end());
             // A detected format belongs to the last disk; one picked by hand is kept.
             if self.std.report.take().is_some() {
                 self.std.format.clear();
             }
             self.outcome = Outcome::None;
             self.std.unfinished = None;
+            self.std.under = false;
             self.map.reset(self.s.drive.tracks, 2);
+        }
+        if other {
+            self.std.under = true;
+            let name = self.std.name.trim_end().trim_end_matches("[side A]").trim_end().to_string();
+            self.std.name = format!("{name} [side B]");
+            self.ask_backup(&ctx);
         }
         if fresh {
             self.std.copies.clear();
@@ -657,13 +688,13 @@ fn combined_result(ui: &mut Ui, p: &Palette, c: &Combined) {
         (false, n) => format!("{} came from {}. The files have {good} of {total} sectors.", sectors(n), others(c)),
     });
     if !c.gaps.is_empty() {
-        ui.label(format!("Missing in every copy: {}.", listed(c.gaps.iter().map(|(c, h, n)| format!("track {c} side {h} ({n})")).collect())));
+        ui.label(format!("Missing in every copy: {}.", listed(c.gaps.iter().map(|(t, h, n)| format!("{} ({n})", track_name(c.format.id, *t, *h))).collect())));
     }
 }
 
 fn combined_details(ui: &mut Ui, p: &Palette, c: &Combined) {
     if c.different > 0 {
-        let at = if c.different_tracks.is_empty() { String::new() } else { format!(" ({})", listed(c.different_tracks.iter().map(|(c, h)| format!("track {c} side {h}")).collect())) };
+        let at = if c.different_tracks.is_empty() { String::new() } else { format!(" ({})", listed(c.different_tracks.iter().map(|(t, h)| track_name(c.format.id, *t, *h)).collect())) };
         let kept = match c.from_others {
             0 => format!("The version in \"{}\" was kept.", c.copies[0].0),
             n => format!("{n} came from {}, and the rest from \"{}\".", others(c), c.copies[0].0),
@@ -678,6 +709,15 @@ fn combined_details(ui: &mut Ui, p: &Palette, c: &Combined) {
     ui.label("Made:");
     for (f, n) in &c.files {
         dim(ui, format!("{} ({})", f.file_name().unwrap_or_default().to_string_lossy(), size(*n)));
+    }
+}
+
+/// People count Commodore tracks from 1, and each side is a disk of its own.
+fn track_name(format: &str, c: u32, h: u32) -> String {
+    match format {
+        "commodore.1541" => format!("track {}", c + 1),
+        f if f.starts_with("commodore.") => format!("track {} side {h}", c + 1),
+        _ => format!("track {c} side {h}"),
     }
 }
 

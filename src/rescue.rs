@@ -4,6 +4,7 @@
 use crate::gw::{self, Grid, State, TrackLine};
 use crate::plan::{self, Layout};
 use crate::scp::raw::{join, Raw, Rev};
+use crate::scp::Scp;
 use crate::settings::Drive;
 use crate::task::{Ctx, Res, Stop};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +62,9 @@ pub struct Rescue {
     finished: Option<Arc<Raw>>,
     /// Sectors the first read missed.
     first_missing: u32,
+    /// Tracks with a clean recording that has no sectors of this format. That is how some
+    /// copy protection looks, and reading them again changes nothing.
+    odd: BTreeSet<Track>,
 }
 
 /// Ways to put the head over a track. A worn or misaligned disk may only read one way.
@@ -79,7 +83,7 @@ fn set(v: &[bool]) -> Sectors {
 }
 
 fn all_cyls(l: &Layout) -> Vec<u32> {
-    (0..l.cyls).collect()
+    (l.first()..l.cyls).collect()
 }
 
 impl Rescue {
@@ -88,10 +92,21 @@ impl Rescue {
         let file = tmp.join("first.scp");
         let text = ctx.gw(&plan::read_flux(Some(&layout), &drive, revs, true, &file.to_string_lossy()))?;
         let good = gw::parse_grid(&text, &all_cyls(&layout));
-        let mut r = Rescue { layout, drive, revs, passes: vec![Arc::new(Pass { flux: Raw::load(&file)?, good })], finished: None, first_missing: 0 };
+        let mut r = Rescue { layout, drive, revs, passes: vec![Arc::new(Pass { flux: Raw::load(&file)?, good })], finished: None, first_missing: 0, odd: BTreeSet::new() };
+        r.odd = r.find_odd(&file);
         let _ = std::fs::remove_file(&file);
         r.first_missing = r.missing();
         Ok(r)
+    }
+
+    fn find_odd(&self, file: &Path) -> BTreeSet<Track> {
+        let none: Vec<Track> = self.tracks().into_iter().filter(|&t| self.total(t) > 0 && self.known(t).is_empty()).collect();
+        // A disk full of them is more likely the wrong format.
+        if none.is_empty() || none.len() > 8 {
+            return BTreeSet::new();
+        }
+        let Ok(scp) = Scp::load(file) else { return BTreeSet::new() };
+        none.into_iter().filter(|t| scp.tracks.get(t).is_some_and(|t| t.is_steady())).collect()
     }
 
     fn total(&self, t: Track) -> usize {
@@ -128,6 +143,7 @@ impl Rescue {
         let mut errors = 0;
         loop {
             let bad = self.bad_tracks();
+            let bad: Vec<Track> = bad.into_iter().filter(|t| !self.odd.contains(t)).collect();
             let empty = bad.iter().filter(|&&t| self.known(t).is_empty()).count();
             let todo: Vec<Track> = bad
                 .into_iter()
@@ -184,8 +200,7 @@ impl Rescue {
 
     /// Returns the tracks where this read found something new.
     fn reread_chunk(&mut self, ctx: &Ctx, tmp: &Path, way: Approach, cyls: &[u32], heads: &[u32]) -> Res<Vec<Track>> {
-        let step = self.layout.step;
-        let (first, last) = (cyls[0] * step, self.drive.tracks.max(self.layout.cyls * step).saturating_sub(1));
+        let (first, last) = (self.layout.position(cyls[0]), self.drive.tracks.max(self.layout.cyls * self.layout.step).saturating_sub(1));
         let from = match way {
             Approach::Below | Approach::Beside => first.saturating_sub(8),
             Approach::Above => (first + 8).min(last),
@@ -336,21 +351,25 @@ impl Rescue {
     pub(crate) fn of_copies(layout: Layout, copies: Vec<(Raw, Grid)>) -> Self {
         let revs = copies.iter().map(|c| c.0.revs()).max().unwrap_or(1) as u32;
         let passes = copies.into_iter().map(|(flux, good)| Arc::new(Pass { flux, good })).collect();
-        let mut r = Rescue { layout, drive: Drive::default(), revs, passes, finished: None, first_missing: 0 };
+        let mut r = Rescue { layout, drive: Drive::default(), revs, passes, finished: None, first_missing: 0, odd: BTreeSet::new() };
         r.first_missing = r.missing();
         r
     }
 
     pub(crate) fn result(&self, held: &Grid) -> Finished {
-        let total: usize = self.tracks().iter().map(|&t| self.total(t)).sum();
+        let lacks = |t: Track| held.get(&t).is_none_or(|v| set(v).is_empty());
+        let odd: Vec<Track> = self.odd.iter().copied().filter(|&t| lacks(t)).collect();
+        let total: usize = self.tracks().iter().filter(|t| !odd.contains(t)).map(|&t| self.total(t)).sum();
         let gaps: Vec<(u32, u32, u32)> = self
             .tracks()
             .into_iter()
+            .filter(|t| !odd.contains(t))
             .map(|t| (t.0, t.1, (self.total(t) - held.get(&t).map_or(0, |v| set(v).len()).min(self.total(t))) as u32))
             .filter(|g| g.2 > 0)
             .collect();
         let lost: u32 = gaps.iter().map(|g| g.2).sum();
-        Finished { total: total as u32, gaps, recovered: self.first_missing.saturating_sub(lost), note: None }
+        let not_odd = self.first_missing - odd.iter().map(|&t| self.total(t) as u32).sum::<u32>().min(self.first_missing);
+        Finished { total: total as u32, gaps, odd, recovered: not_odd.saturating_sub(lost), note: None }
     }
 
     /// Recovers what it can and leaves the finished files in `flux` and `image`.
@@ -358,7 +377,7 @@ impl Rescue {
         let mut limit = Limit::new(patience);
         let mut note = None;
         for last in [false, true] {
-            if self.missing() > 0 && !patience.is_zero() {
+            if self.bad_tracks().iter().any(|t| !self.odd.contains(t)) && !patience.is_zero() {
                 ctx.allow_finish(true);
                 let r = self.reread(ctx, tmp, &mut limit);
                 ctx.allow_finish(false);
@@ -390,7 +409,7 @@ impl Rescue {
     }
     pub fn save_first(&self, flux: &Path) -> Result<Finished, String> {
         self.passes[0].flux.save(flux)?;
-        Ok(Finished { total: self.tracks().iter().map(|&t| self.total(t) as u32).sum(), gaps: vec![], recovered: 0, note: None })
+        Ok(Finished { total: self.tracks().iter().map(|&t| self.total(t) as u32).sum(), gaps: vec![], odd: vec![], recovered: 0, note: None })
     }
 
     /// Before adding to earlier reads, makes sure the disk in the drive is the one they came from.
@@ -441,6 +460,8 @@ pub struct Finished {
     pub total: u32,
     /// Track, side and how many sectors are still missing.
     pub gaps: Vec<(u32, u32, u32)>,
+    /// Tracks recorded in some other way, often for copy protection. Not counted in the total.
+    pub odd: Vec<(u32, u32)>,
     pub recovered: u32,
     pub note: Option<String>,
 }
